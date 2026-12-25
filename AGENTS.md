@@ -60,6 +60,7 @@ The rest of `docs/`:
   animations and how to give players your own.
 - [docs/MOVEMENT.md](docs/MOVEMENT.md): how players run, jump, strafe and surf,
   and the settings for it.
+- [docs/CLASSES.md](docs/CLASSES.md): `class` in scripts.
 - [docs/SERVICES.md](docs/SERVICES.md): what the services are called, and the
   names they had before.
 - [docs/NEOVIM.md](docs/NEOVIM.md): writing a place's scripts in Neovim.

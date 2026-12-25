@@ -128,7 +128,7 @@ const LUAU_CLASSIC_GLOBALS: &[&str] = &[
     "next", "os", "pairs", "pcall", "print", "rawequal", "rawget", "rawlen",
     "rawset", "require", "select", "setfenv", "setmetatable", "string",
     "table", "tonumber", "tostring", "type", "typeof", "unpack", "utf8",
-    "xpcall", "bit32", "buffer", "vector", "_G", "_VERSION",
+    "xpcall", "bit32", "buffer", "vector", "class", "_G", "_VERSION",
     // Classic globals & environment
     "game", "Game", "world", "workspace", "Workspace", "script", "shared", "plugin",
     "Enum", "warn", "task", "tick", "time", "elapsedTime", "wait", "spawn",
@@ -187,6 +187,7 @@ fn library_members(lib: &str) -> Option<&'static [&'static str]> {
             "zero",
         ],
         "os" => &["clock", "date", "difftime", "time"],
+        "class" => &["classof", "isinstance"],
         "utf8" => &["char", "charpattern", "codepoint", "codes", "graphemes", "len", "nfcnormalize", "nfdnormalize", "offset"],
         "debug" => &["dumpheap", "getmemorycategory", "info", "loadmodule", "profilebegin", "profileend", "resetmemorycategory", "setmemorycategory", "traceback"],
         _ => return None,
@@ -588,6 +589,7 @@ pub fn analyze_script(
     enum BlockKind {
         Chunk,
         Block,
+        Class,
         If,
         Table,
         Paren,
@@ -1082,7 +1084,7 @@ pub fn analyze_script(
         // `export local ...` / `export const ...` / `export function ...`
         if w == "export"
             && toks.get(i + 1).is_some_and(|t| {
-                matches!(&src[t.range.clone()], "local" | "const" | "function" | "@")
+                matches!(&src[t.range.clone()], "local" | "const" | "function" | "class" | "open" | "@")
             })
         {
             i += 1;
@@ -1201,7 +1203,7 @@ pub fn analyze_script(
                     pop_scope(&mut scopes, &mut all_symbols, &mut diags, tok.range.end);
                 }
                 if let Some((kind, _)) = block_stack.last().copied() {
-                    if matches!(kind, BlockKind::Block | BlockKind::If) {
+                    if matches!(kind, BlockKind::Block | BlockKind::If | BlockKind::Class) {
                         block_stack.pop();
                         if kind == BlockKind::If && if_stack.last() == Some(&false) {
                             if_stack.pop();
@@ -1221,6 +1223,58 @@ pub fn analyze_script(
                     }
                 }
                 i += 1;
+                continue;
+            }
+            // `[open] class Name [extends Parent]`: the name is a local of the
+            // script and a type.
+            (Tok::Keyword, "open" | "extends") => {
+                i += 1;
+                continue;
+            }
+            (Tok::Keyword, "class") => {
+                if let Some(nt) = toks.get(i + 1).filter(|t| is_ident(t, src)) {
+                    let name = src[nt.range.clone()].to_string();
+                    type_names.insert(name.clone());
+                    hovers.push((
+                        nt.range.clone(),
+                        HoverInfo {
+                            title: format!("class {name}"),
+                            detail: None,
+                            goto: Some(GotoTarget::Local { line: nt.line, col: nt.col }),
+                        },
+                    ));
+                    let depth = scopes.len();
+                    if let Some(frame) = scopes.last_mut() {
+                        frame.push(LocalBinding {
+                            name,
+                            line: nt.line,
+                            col: nt.col,
+                            span: nt.range.clone(),
+                            ty: VarType::Unknown,
+                            used: true,
+                            is_param: false,
+                            is_const: true,
+                            scope_depth: depth,
+                        });
+                    }
+                }
+                block_stack.push((BlockKind::Class, false));
+                scopes.push(Vec::new());
+                i += 2;
+                continue;
+            }
+            // `public name: Type`, `private function _f(self)`
+            (Tok::Keyword, "public" | "private") => {
+                if toks.get(i + 1).is_some_and(|t| &src[t.range.clone()] == "function") {
+                    i += 1;
+                    continue;
+                }
+                i += 2;
+                if toks.get(i).is_some_and(|t| &src[t.range.clone()] == ":") {
+                    in_type_annotation = true;
+                    type_brace_depth = 0;
+                    i += 1;
+                }
                 continue;
             }
             (Tok::Keyword, "local" | "const") => {
@@ -1371,7 +1425,9 @@ pub fn analyze_script(
                 let name_end = k;
                 let (params, param_toks, k) = parse_fn_params(&toks, src, name_end);
                 // Plain `function foo(...)` or `export function foo(...)`.
-                if name_end == i + 2 {
+                // (A method is a member of its class, not a global.)
+                let is_method = matches!(block_stack.last(), Some((BlockKind::Class, _)));
+                if name_end == i + 2 && !is_method {
                     if let Some(fn_tok) = toks.get(i + 1).filter(|t| is_ident(t, src)) {
                         let fn_name = src[fn_tok.range.clone()].to_string();
                         if is_exported {
@@ -2535,5 +2591,22 @@ end
         assert!(res.hover_at(spd_pos).unwrap().title.starts_with("export local speed:"));
         let fn_pos = src.find("greet").unwrap();
         assert_eq!(res.hover_at(fn_pos).unwrap().title, "export function greet(name)");
+    }
+
+    #[test]
+    fn classes_are_known_and_highlighted() {
+        let src = "open class Animal\n\tpublic name: string\n\tprivate _hp\n\tfunction __init(self, name)\n\t\tself.name = name\n\t\tself._hp = 1\n\tend\n\tfunction speak(self) return self.name end\nend\n\
+                   class Dog extends Animal\n\tfunction __init(self) Animal.__init(self, \"a\") end\nend\n\
+                   print(Dog():speak(), class.isinstance(Dog(), Animal))\n";
+        let r = analyze_script(src, "S", None, None);
+        assert!(r.diags.is_empty(), "{:?}", r.diags.iter().map(|d| (d.line, &d.message)).collect::<Vec<_>>());
+        // a method is no global
+        let r = analyze_script("class A\n\tfunction speak(self) end\nend\nprint(A, speak)\n", "S", None, None);
+        assert!(r.diags.iter().any(|d| d.message.contains("speak")), "{:?}", r.diags.iter().map(|d| &d.message).collect::<Vec<_>>());
+        let words = |s: &str| super::super::tokenize_highlight(s).into_iter()
+            .filter(|(_, t)| *t == Tok::Keyword).map(|(r, _)| s[r].to_string()).collect::<Vec<_>>();
+        assert_eq!(words("open class A extends B\npublic x\nprivate function _f() end\nend"),
+            ["open", "class", "extends", "public", "private", "function", "end", "end"]);
+        assert_eq!(words("local class = open.public; class.isinstance(extends)"), ["local"]);
     }
 }

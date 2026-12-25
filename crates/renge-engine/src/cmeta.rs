@@ -81,6 +81,8 @@ pub fn type_name(v: &Value) -> String {
         Value::Function(_) => "function".into(),
         Value::Thread(_) => "thread".into(),
         Value::Buffer(_) => "buffer".into(),
+        // Luau's classes and their objects (docs/CLASSES.md)
+        Value::Other(_) => "object".into(),
         Value::UserData(u) => {
             let name = crate::ltypes::userdata_type_name(u);
             if name != "userdata" {

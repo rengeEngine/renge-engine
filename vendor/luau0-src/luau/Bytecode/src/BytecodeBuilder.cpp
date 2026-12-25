@@ -805,7 +805,7 @@ void BytecodeBuilder::finalize()
     bytecode.reserve(capacity);
 
     // assemble final bytecode blob
-    uint8_t version = getVersion();
+    uint8_t version = usesClasses ? uint8_t(LBC_VERSION_CLASSES) : getVersion(); // renge: setUsesClasses
     LUAU_ASSERT((version >= LBC_VERSION_MIN && version <= LBC_VERSION_MAX) || version == LBC_VERSION_CLASSES);
 
     bytecode = char(version);
@@ -1050,7 +1050,7 @@ void BytecodeBuilder::writeFunction(std::string& ss, uint32_t id, uint8_t flags,
         writeByte(ss, 0);
     }
 
-    if (FFlag::LuauEmitCallFeedback || FFlag::DebugLuauUserDefinedClasses)
+    if (FFlag::LuauEmitCallFeedback || usesClasses) // renge: setUsesClasses
     {
         // Feedback Slots
         if (FFlag::LuauCompileRefactorFeedback || FFlag::DebugLuauUserDefinedClasses)
@@ -1500,9 +1500,6 @@ std::string BytecodeBuilder::getError(const std::string& message)
 
 uint8_t BytecodeBuilder::getVersion()
 {
-    if (FFlag::DebugLuauUserDefinedClasses)
-        return LBC_VERSION_CLASSES;
-
     if (FFlag::LuauCompileFastpcall)
         return 14;
 

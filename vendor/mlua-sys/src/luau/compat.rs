@@ -15,6 +15,7 @@ pub const LUA_RESUMEERROR: c_int = -1;
 // Keep in sync with Bytecode.h
 // renge: Luau 745 writes bytecode v13 (max 14).
 const LBC_VERSION_MAX: u8 = 14;
+const LBC_VERSION_CLASSES: u8 = 100;
 const LBC_TYPE_VERSION_MIN: u8 = 1;
 const LBC_TYPE_VERSION_MAX: u8 = 3;
 
@@ -385,7 +386,9 @@ pub unsafe fn luaL_isbytecode(data: *const c_char, size: usize) -> bool {
     }
     match *data as u8 {
         b if b < b'\t' => true, // bytecode
-        b if b <= LBC_VERSION_MAX => {
+        // renge: a chunk that declares a class (LBC_VERSION_CLASSES) starts with a
+        // letter; the types version after it can't occur in text.
+        b if b <= LBC_VERSION_MAX || b == LBC_VERSION_CLASSES => {
             let types_version = (size >= 2).then(|| *data.add(1) as u8);
             match types_version {
                 Some(LBC_TYPE_VERSION_MIN..=LBC_TYPE_VERSION_MAX) => true, // bytecode

@@ -14,6 +14,7 @@ vim.lsp.config("luau_lsp", {
 		"lsp",
 		"--definitions=@renge=" .. root .. "/types/engine.d.luau",
 		"--flag:LuauSolverV2=true",
+		"--flag:DebugLuauUserDefinedClasses=true",
 	},
 	filetypes = { "luau" },
 	root_dir = root,

@@ -86,14 +86,14 @@ pub fn matching_pair(src: &str, cursor_byte: usize) -> Option<(Range<usize>, Ran
     if cur_t != Tok::Keyword {
         return None;
     }
-    let is_opener = matches!(w, "function" | "then" | "do" | "repeat");
+    let is_opener = matches!(w, "function" | "then" | "do" | "repeat" | "class");
     let is_closer = matches!(w, "end" | "until");
     if is_opener {
         let mut depth = 0i32;
         for (r, t) in &toks[at_idx..] {
             if *t != Tok::Keyword { continue; }
             match &src[r.clone()] {
-                "function" | "then" | "do" | "repeat" => depth += 1,
+                "function" | "then" | "do" | "repeat" | "class" => depth += 1,
                 "end" | "until" => {
                     depth -= 1;
                     if depth == 0 {
@@ -109,7 +109,7 @@ pub fn matching_pair(src: &str, cursor_byte: usize) -> Option<(Range<usize>, Ran
             if *t != Tok::Keyword { continue; }
             match &src[r.clone()] {
                 "end" | "until" => depth += 1,
-                "function" | "then" | "do" | "repeat" => {
+                "function" | "then" | "do" | "repeat" | "class" => {
                     depth -= 1;
                     if depth == 0 {
                         return Some((r.clone(), cur_r.clone()));
@@ -194,7 +194,7 @@ pub fn function_spans(src: &str) -> Vec<FnSpan> {
                         prev_was_expr_else = true;
                     }
                 }
-                "do" | "repeat" => stack.push((false, None)),
+                "do" | "repeat" | "class" => stack.push((false, None)),
                 "function" => {
                     let ln = line_of(r.start);
                     // Extract function name if present (e.g. `local function StartRain(...)` or `function M:Foo(...)`)

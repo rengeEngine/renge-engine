@@ -13961,6 +13961,10 @@ pub fn luau_flags() {
             // (coroutine.finally: REE require_alias_configs "coroutine keys:
             // ... close,create,finally,isyieldable,...")
             "LuauCoroutineFinally",
+            // `class Name ... end` (docs/CLASSES.md). Scripts without a class
+            // compile as before (vendor/luau0-src/PATCHES.md).
+            "DebugLuauUserDefinedClasses",
+            "DebugLuauUserDefinedClassesRuntime",
         ] {
             if Lua::set_fflag(f, true).is_err() {
                 eprintln!("Renge Engine: Luau flag {f} missing");
@@ -16879,7 +16883,7 @@ fn resolve_require_alias(lua: &Lua, ctx: Ref, raw_alias: &str, full_path: &str) 
         crate::globals_parity::sync(lua)?;
         for lib in [
             "string", "table", "math", "bit32", "buffer", "vector", "coroutine",
-            "utf8", "os", "debug", "task", "Instance", "SharedTable",
+            "utf8", "os", "debug", "task", "class", "Instance", "SharedTable",
         ] {
             if let Ok(t) = g.raw_get::<Table>(lib) {
                 t.set_readonly(true);

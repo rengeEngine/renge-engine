@@ -10,7 +10,7 @@
 //!   indentation of the reference line." The previous non-blank line's
 //!   indentation, one unit more after a line that opens a block.
 //!
-//! Openers: `function`, `do`, `then`, `repeat`, `(`, `{`, `[` (Luau's
+//! Openers: `function`, `do`, `then`, `repeat`, `class`, `(`, `{`, `[` (Luau's
 //! `if a then b else c` expressions don't open one). Closers: `end`,
 //! `until`, `)`, `}`, `]`, and `else`/`elseif` sit at their `if`'s level.
 //! Several openers on one line (`foo(function()`) indent once.
@@ -161,7 +161,7 @@ fn scan(src: &str, end: usize) -> Vec<Frame> {
         let push = |stack: &mut Vec<Frame>, kind| stack.push(Frame { kind, line: ls });
         let top = stack.last().map(|f| f.kind);
         match (tok, w) {
-            (Tok::Keyword, "function" | "do" | "repeat") => push(&mut stack, Kind::Block),
+            (Tok::Keyword, "function" | "do" | "repeat" | "class") => push(&mut stack, Kind::Block),
             (Tok::Keyword, "if") => {
                 // `x = if a then b else c`: an expression, never `end`ed.
                 let expr = match prev {
@@ -965,5 +965,15 @@ mod tests {
             press_enter("if a -- note|", &auto),
             "if a -- note\n|"
         );
+    }
+
+    #[test]
+    fn classes_indent_their_members() {
+        assert_eq!(press_enter("class Dog extends Animal|", &ABS), "class Dog extends Animal\n\t|");
+        assert_eq!(press_enter("open class A\n\tpublic x: number|", &ABS), "open class A\n\tpublic x: number\n\t|");
+        assert_eq!(press_enter("class A\n\tprivate function _f(self)|", &ABS), "class A\n\tprivate function _f(self)\n\t\t|");
+        // a variable of that name opens nothing
+        assert_eq!(press_enter("class = 1|", &ABS), "class = 1\n|");
+        assert_eq!(press_enter("local class = open|", &ABS), "local class = open\n|");
     }
 }

@@ -146,6 +146,28 @@ fn is_const_keyword(src: &str, out: &[(std::ops::Range<usize>, Tok)], end: usize
     )
 }
 
+/// Whether `word` (ending at `end`) is one of the words of a Luau class
+/// (`class Dog extends Animal`, `open class`, `public x`, `private function`,
+/// docs/CLASSES.md) rather than a name: another name follows on the line.
+fn is_class_keyword(src: &str, out: &[(std::ops::Range<usize>, Tok)], end: usize, word: &str) -> bool {
+    if !matches!(word, "class" | "open" | "extends" | "public" | "private") || !is_const_keyword(src, out, end) {
+        return false;
+    }
+    let next = src[end..].trim_start_matches([' ', '\t']);
+    let next = &next[..next.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(next.len())];
+    match word {
+        "class" => next != "function",
+        "open" => next == "class",
+        "extends" => {
+            // after `class Name`
+            let mut before = out.iter().rev().filter(|(r, t)| *t != Tok::Comment && !src[r.clone()].trim().is_empty());
+            before.next();
+            before.next().is_some_and(|(r, _)| &src[r.clone()] == "class")
+        }
+        _ => true,
+    }
+}
+
 fn scan_backtick_coarse(
     src: &str,
     mut i: usize,
@@ -329,6 +351,8 @@ fn tokenize(src: &str) -> Vec<(std::ops::Range<usize>, Tok)> {
                 b.get(k).copied()
             };
             let t = if word == "const" && !after_dot && is_const_keyword(src, &out, i) {
+                Tok::Keyword
+            } else if !after_dot && is_class_keyword(src, &out, i, word) {
                 Tok::Keyword
             } else if word == "type" && !after_dot && next_non_ws == Some(b'(') {
                 Tok::Global
@@ -856,6 +880,8 @@ fn tokenize_highlight_window(
             let t = if after_at {
                 Tok::TypeKeyword
             } else if word == "const" && !after_dot_or_colon && is_const_keyword(win_src, &out, i) {
+                Tok::Keyword
+            } else if !after_dot_or_colon && is_class_keyword(win_src, &out, i, word) {
                 Tok::Keyword
             } else if KEYWORDS.contains(&word) && !(word == "continue" && after_dot_or_colon) {
                 Tok::Keyword

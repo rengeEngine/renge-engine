@@ -1551,7 +1551,7 @@ struct Compiler
         bool multCall = false;
         bool constructCall = false;
 
-        if (FFlag::DebugLuauUserDefinedClasses && !expr->self && expr->tableCall && bfid < 0 && fastPcallId < 0)
+        if (usesClasses && !expr->self && expr->tableCall && bfid < 0 && fastPcallId < 0)
         {
             LUAU_ASSERT(expr->args.size == 1);
             LUAU_ASSERT(expr->args.data[0]->is<AstExprTable>());
@@ -5855,6 +5855,7 @@ struct Compiler
 
         // TODO: CLI-226024 this needs to become a stack to handle nested classes properly.
         AstStatClass* currClass = nullptr;
+        bool found = false; // renge: any class at all
 
         ClassVisitor(
             DenseHashMap<AstExprFunction*, AstStatClass*>& enclosingClasses,
@@ -5868,6 +5869,7 @@ struct Compiler
 
         bool visit(AstStatClass* cls) override
         {
+            found = true;
             currClass = cls;
 
             DenseHashMap<AstName, std::pair<uint8_t, bool>> privateOffsets;
@@ -6097,6 +6099,7 @@ struct Compiler
     // Maps classes to their private field offsets. Classes are mapped to a mapping from field name to offset/whether the field is static.
     DenseHashMap<AstStatClass*, DenseHashMap<AstName, std::pair<uint8_t, bool>>> classPrivateFieldOffsets;
     AstStatClass* currClass = nullptr;
+    bool usesClasses = false; // renge: ClassVisitor::found
 };
 
 static void setCompileOptionsForNativeCompilation(CompileOptions& options)
@@ -6237,6 +6240,9 @@ void compileOrThrow(BytecodeBuilder& bytecode, const ParseResult& parseResult, A
     {
         Compiler::ClassVisitor classVisitor(compiler.enclosingClasses, compiler.classPrivateFieldOffsets);
         root->visit(&classVisitor);
+        // renge: a script without classes compiles as if they were off
+        compiler.usesClasses = classVisitor.found;
+        bytecode.setUsesClasses(classVisitor.found);
     }
 
     for (AstExprFunction* expr : functions)

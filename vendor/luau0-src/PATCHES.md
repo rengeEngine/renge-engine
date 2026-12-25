@@ -88,6 +88,27 @@ renge's threads keep the host globals as their `LUA_GLOBALSINDEX`
 (engine code reads them through it), so the script-visible environment
 lives in `rs_thread_envs` instead.
 
+## Classes (2026-12-25)
+
+renge turns on Luau's experimental classes (`DebugLuauUserDefinedClasses`,
+`DebugLuauUserDefinedClassesRuntime`; docs/CLASSES.md) for every script.
+
+`luau/Bytecode` `BytecodeBuilder::setUsesClasses`, `luau/Compiler/src/Compiler.cpp`
+`ClassVisitor::found`: only a chunk that declares a class gets the class
+bytecode (`LBC_VERSION_CLASSES`, feedback slots, `LOP_CONSTRUCT`).
+
+Why: upstream changes the bytecode of every chunk while the flag is on.
+Scripts without classes, `f{...}` calls in them included, compile to what
+they did before.
+
+`luau/VM/src/lclass.cpp` `luaR_constructobject`: has a continuation, so a
+constructor can yield (`task.wait`, `WaitForChild`). Upstream fails with
+"attempt to yield across metamethod/C-call boundary".
+
+With them, in `vendor/mlua-sys` `luaL_isbytecode` knows version 100 (it
+starts with a `d`, told from text by the types version after it), and
+`vendor/mlua` opens the `class` library.
+
 ## Earlier patches
 
 Also marked `renge:`: `lua_setcfunctionname` (a C closure's debug

@@ -133,7 +133,7 @@ pub fn auto_close_block_keyword(src: &str, at: usize) -> Option<&'static str> {
                 (Tok::Keyword, "else") if line_expr_depth > 0 => {
                     line_expr_depth -= 1;
                 }
-                (Tok::Keyword, "function" | "do") => {
+                (Tok::Keyword, "function" | "do" | "class") => {
                     line_depth += 1;
                     line_opened = Some("end");
                 }
@@ -216,7 +216,7 @@ pub fn auto_close_block_keyword(src: &str, at: usize) -> Option<&'static str> {
                         expr_depth -= 1;
                     }
                 }
-                (Tok::Keyword, "function" | "do" | "repeat") => balance += 1,
+                (Tok::Keyword, "function" | "do" | "repeat" | "class") => balance += 1,
                 (Tok::Keyword, "end" | "until") => balance -= 1,
                 _ => {}
             }

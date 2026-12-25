@@ -44,6 +44,13 @@ LuauClass* luaR_newblankclass(lua_State* L, TString* name, bool isopen)
     return classobject;
 }
 
+// renge: after __init returned, now or once it was resumed
+static int luaR_constructobjectcont(lua_State* L, int status)
+{
+    // self is still at L->top - 1
+    return 1;
+}
+
 /*
  * We rewrite both the `__call` metamethod and the `__init` method because in the inheritance scenario, a LuauClass is cloned from the original and
  * flattened out. This flattened-out LuauClass's constructors need to have their closures updated. Otherwise they point at the old un-flattened
@@ -59,7 +66,7 @@ static void luaR_setupconstructor(lua_State* L, LuauClass* classobject, LuaTable
     constructor->c.f = luaR_constructobject;
     constructor->c.debugname = luaS_new(L, "luaR_constructobject");
 
-    constructor->c.cont = NULL;
+    constructor->c.cont = luaR_constructobjectcont; // renge: __init may yield
 
     TValue* callSlot = luaH_setstr(L, classobject->metatable, L->global->tmname[TM_CALL]);
     LUAU_ASSERT(ttisnil(callSlot));
@@ -430,10 +437,9 @@ int luaR_constructobject(lua_State* L)
     for (int i = 1; i < numargs + 1; i++)
         setobj2s(L, L->top++, L->base + i);
 
-    luaD_call(L, argsBase, 0);
-
-    // self is still at L->top - 1
-    return 1;
+    // renge: yieldable (task.wait, WaitForChild in a constructor)
+    LUAU_ASSERT(L->top == argsBase + numargs + 2);
+    return lua_callyieldable(L, numargs + 1, 0);
 }
 
 int luaR_defaultcreateobject(lua_State* L)

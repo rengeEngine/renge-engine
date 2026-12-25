@@ -202,6 +202,15 @@ public:
     static std::string getError(const std::string& message);
 
     static uint8_t getVersion();
+
+    // renge: a chunk that declares a class. Only it gets the experimental
+    // class bytecode (LBC_VERSION_CLASSES); any other chunk is emitted as
+    // if classes were off.
+    void setUsesClasses(bool on)
+    {
+        usesClasses = on;
+    }
+    bool usesClasses = false;
     static uint8_t getTypeEncodingVersion();
 
 protected:

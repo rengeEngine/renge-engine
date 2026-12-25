@@ -880,7 +880,7 @@ pub fn sync(lua: &Lua) -> mlua::Result<()> {
         public.raw_set(k, v)?;
     }
     // Library functions keep their own names (task.spawn → "spawn", os.clock).
-    for lib in ["task", "os", "debug", "coroutine", "string", "math", "table", "utf8", "buffer", "bit32", "vector", "Instance"] {
+    for lib in ["task", "os", "debug", "coroutine", "string", "math", "table", "utf8", "buffer", "bit32", "vector", "class", "Instance"] {
         if let Ok(t) = g.raw_get::<Table>(lib) {
             for pair in t.pairs::<Value, Value>() {
                 let (k, v) = pair?;
@@ -1638,5 +1638,52 @@ mod tests {
             assert!(ok, "{lib}: {out:#?}");
         }
         expect(&out, &["same true true"]);
+    }
+
+    /// Luau's classes in game scripts (docs/CLASSES.md): inheritance, private
+    /// members, a constructor that waits, classes from a ModuleScript, and
+    /// objects as event arguments; other scripts still use the words as names.
+    #[test]
+    fn scripts_can_declare_classes() {
+        let a = r#"
+            open class Animal
+                public name: string
+                private _hp: number
+                function __init(self, name: string)
+                    task.wait()
+                    self.name = name
+                    self._hp = 10
+                end
+                function speak(self): string return self.name .. "?" end
+                function hurt(self, n: number): number
+                    self._hp -= n
+                    return self._hp
+                end
+            end
+            class Dog extends Animal
+                function __init(self) Animal.__init(self, "Rex") end
+                function speak(self): string return Animal.speak(self) .. " woof" end
+            end
+            local d = Dog()
+            print("dog", d:speak(), d:hurt(3), class.isinstance(d, Animal), class.classof(d) == Dog)
+            print("typo", pcall(function() d.nmae = 1 end))
+            print("private", pcall(function() return (d :: any)._hp end))
+            print("frozen", table.isfrozen(class))
+            local e = Instance.new("BindableEvent")
+            e.Event:Connect(function(x) print("event", typeof(x)) end)
+            e:Fire(d)
+            print("instance", pcall(function() Instance.new("Part").Parent = d end))
+        "#;
+        let b = r#"
+            local class, open, public = 1, 2, {private = 3}
+            class = class + open
+            print("names", class, public.private)
+        "#;
+        let out = run(Side::Server, &[("A", a), ("B", b)], &[]);
+        println!("{out:#?}");
+        expect(&out, &["dog Rex? woof 7 true true", "frozen true", "names 3 3"]);
+        for (at, says) in [("typo false", "nmae"), ("private false", "_hp"), ("instance false", "")] {
+            assert!(out.iter().any(|l| l.starts_with(at) && l.contains(says)), "{at}: {out:#?}");
+        }
     }
 }

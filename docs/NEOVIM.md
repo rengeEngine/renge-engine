@@ -53,5 +53,8 @@ reads `stylua.toml` by itself.
   writes it once.
 - What you save during Play is applied when Play stops.
 - luau-lsp runs with Luau's new type solver, which Vide's types need.
+- [Classes](CLASSES.md) need `"--flag:DebugLuauUserDefinedClasses=true"` in `cmd`
+  in `.nvim.lua`. A folder exported before 2026-12-25 doesn't have that line: add it
+  after the `LuauSolverV2` one.
 - `types/engine.d.luau` describes the API Renge Engine's is based on. A few
   things in it are not in the engine yet ([ENGINE-GAPS.md](ENGINE-GAPS.md)).

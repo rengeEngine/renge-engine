@@ -2044,7 +2044,7 @@ fn parse_module_exports(
             "(" | "{" | "[" => paren_depth += 1,
             ")" | "}" | "]" => paren_depth = (paren_depth - 1).max(0),
             _ if tk.tok == Tok::Keyword => match tk.text {
-                "function" | "if" | "for" | "while" | "repeat" => block_depth += 1,
+                "function" | "if" | "for" | "while" | "repeat" | "class" => block_depth += 1,
                 "do" => {
                     // Standalone `do ... end` (not `for ... do` or `while ... do`) is rare at top level;
                     // `for`/`while` already incremented block_depth.
@@ -5702,8 +5702,9 @@ fn show_doc_flyout(
 // ------------------------------------------------------------------ static catalogs
 
 const LUAU_KEYWORDS: &[&str] = &[
-    "and", "break", "const", "continue", "do", "else", "elseif", "end", "export", "false", "for",
-    "function", "if", "in", "local", "nil", "not", "or", "repeat", "return", "then", "true",
+    "and", "break", "class", "const", "continue", "do", "else", "elseif", "end", "export", "extends",
+    "false", "for", "function", "if", "in", "local", "nil", "not", "open", "or", "private", "public",
+    "repeat", "return", "then", "true",
     "type", "until", "while",
 ];
 
