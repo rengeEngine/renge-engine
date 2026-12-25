@@ -23,7 +23,7 @@ another engine has it ([CORRECT.md](CORRECT.md)). Take a line out when it works.
 - `renge-engine --api-coverage out.json` counts what works over the whole API. The number is no
   goal: most of what is missing there no game has asked for.
 
-The API's list of classes is `app/api-dump.json`. `tools/gen_stubs.py` makes the typed
+The API's list of classes is `api-dump.json`. `tools/gen_stubs.py` makes the typed
 stand-ins for members without an implementation from it (`crates/renge-core/src/api_stubs.rs`),
 and `crates/renge-engine/src/stubs.rs` answers with them.
 
