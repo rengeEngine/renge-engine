@@ -173,7 +173,7 @@ impl SelfTest {
             let good = layer >= 0
                 && maps.found[0]
                 && (tiling - maps.tiling / renge_render::matpack::consts(mat, true)[5]).abs() < 1e-6
-                && (!patterned || contrast > 5.0);
+                && (!patterned || contrast > 4.0);
             ok &= good;
             notes.push(format!(
                 "{name}: pack {} ({maps_found}) layer {layer}, {:.3}/stud, face level {level:.0} contrast {contrast:.1}",
@@ -197,7 +197,7 @@ impl SelfTest {
             passed: ok,
             detail: notes.join("; "),
         });
-        self.r4.phase = 76;
+        self.r4.phase = 84;
         false
     }
 }

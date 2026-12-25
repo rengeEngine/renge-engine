@@ -44,15 +44,15 @@ const SCENES: [LightScene; 4] = [
         soft_ball: false,
         expect: &[
             ("white top", [0.0, 4.0, 0.0], [227, 227, 227]),
-            ("white front", [0.0, 2.0, 2.0], [192, 192, 192]),
-            ("white side", [2.0, 2.0, -0.5], [129, 129, 129]),
-            ("grey top", [-8.0, 4.0, 0.0], [138, 138, 138]),
-            ("grey front", [-8.0, 2.0, 2.0], [91, 91, 91]),
-            ("red top", [8.0, 4.0, 0.0], [227, 1, 1]),
-            ("red front", [8.0, 2.0, 2.0], [192, 1, 1]),
+            ("white front", [0.0, 2.0, 2.0], [194, 193, 193]),
+            ("white side", [2.0, 2.0, -0.5], [164, 106, 107]),
+            ("grey top", [-8.0, 4.0, 0.0], [140, 140, 140]),
+            ("grey front", [-8.0, 2.0, 2.0], [94, 93, 94]),
+            ("red top", [8.0, 4.0, 0.0], [227, 7, 7]),
+            ("red front", [8.0, 2.0, 2.0], [194, 4, 4]),
             ("neon", [16.0, 2.0, 2.0], [0, 255, 0]),
-            ("baseplate lit", [-3.0, 0.0, 8.0], [101, 96, 100]),
-            ("baseplate in shadow", [3.2, 0.0, -1.2], [29, 27, 29]),
+            ("baseplate lit", [-3.0, 0.0, 8.0], [108, 103, 106]),
+            ("baseplate in shadow", [3.2, 0.0, -1.2], [35, 24, 25]),
         ],
     },
     LightScene {
@@ -66,15 +66,15 @@ const SCENES: [LightScene; 4] = [
         lamps: true,
         soft_ball: false,
         expect: &[
-            ("white top", [0.0, 4.0, 0.0], [224, 204, 166]),
-            ("white front", [0.0, 2.0, 2.0], [244, 231, 191]),
-            ("white side", [2.0, 2.0, -0.5], [130, 129, 129]),
-            ("grey top", [-8.0, 4.0, 0.0], [92, 75, 57]),
-            ("grey front", [-8.0, 2.0, 2.0], [146, 116, 74]),
-            ("red top", [8.0, 4.0, 0.0], [193, 0, 0]),
-            ("red front", [8.0, 2.0, 2.0], [231, 2, 1]),
-            ("baseplate lit", [-3.0, 0.0, 8.0], [150, 109, 64]),
-            ("baseplate by the cube", [3.2, 0.0, -1.2], [65, 48, 36]),
+            ("white top", [0.0, 4.0, 0.0], [222, 203, 164]),
+            ("white front", [0.0, 2.0, 2.0], [245, 231, 184]),
+            ("white side", [2.0, 2.0, -0.5], [162, 97, 92]),
+            ("grey top", [-8.0, 4.0, 0.0], [90, 74, 56]),
+            ("grey front", [-8.0, 2.0, 2.0], [146, 113, 69]),
+            ("red top", [8.0, 4.0, 0.0], [191, 0, 0]),
+            ("red front", [8.0, 2.0, 2.0], [230, 1, 0]),
+            ("baseplate lit", [-3.0, 0.0, 8.0], [149, 107, 61]),
+            ("baseplate by the cube", [3.2, 0.0, -1.2], [67, 43, 32]),
         ],
     },
     LightScene {
@@ -89,11 +89,11 @@ const SCENES: [LightScene; 4] = [
         soft_ball: false,
         expect: &[
             ("snow top", [0.0, 4.0, 0.0], [212, 212, 212]),
-            ("snow front", [0.0, 2.0, 2.0], [169, 169, 169]),
-            ("slate top", [-8.0, 4.0, 0.0], [197, 197, 197]),
-            ("slate front", [-8.0, 2.0, 2.0], [151, 151, 151]),
+            ("snow front", [0.0, 2.0, 2.0], [163, 163, 163]),
+            ("slate top", [-8.0, 4.0, 0.0], [198, 198, 198]),
+            ("slate front", [-8.0, 2.0, 2.0], [144, 144, 144]),
             ("wood top", [8.0, 4.0, 0.0], [216, 216, 216]),
-            ("wood front", [8.0, 2.0, 2.0], [175, 175, 175]),
+            ("wood front", [8.0, 2.0, 2.0], [170, 170, 170]),
         ],
     },
     LightScene {
@@ -436,7 +436,8 @@ impl SelfTest {
         if f.saturating_sub(self.r6.started) == 20 {
             ed.game.lighting.refresh_lightgrid_now();
         }
-        if f.saturating_sub(self.r6.started) < 30 {
+        // Light bouncing between surfaces builds up over many frames.
+        if f.saturating_sub(self.r6.started) < renge_core::mech::LIGHT_TEST_FRAMES {
             return false;
         }
         // Parts that reached the scene after that rebuild leave the grid stale

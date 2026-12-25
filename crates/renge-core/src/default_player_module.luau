@@ -111,8 +111,9 @@ if player then
 	end)
 	UserInputService.InputChanged:Connect(function(input, gpe)
 		if input.UserInputType == Enum.UserInputType.MouseMovement then
-			-- (Delta stays zero while nothing holds the mouse.)
-			if mouseDrag or firstPerson then
+			-- (Delta stays zero while nothing holds the mouse. A script that
+			-- locks it in third person gets a camera that turns, too.)
+			if mouseDrag or firstPerson or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
 				turnX += input.Delta.X * MOUSE_TURN
 				turnY += input.Delta.Y * MOUSE_TURN
 			end

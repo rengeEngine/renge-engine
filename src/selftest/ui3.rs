@@ -215,9 +215,9 @@ impl SelfTest {
                 let spec = crate::prop_slider::spec_for("Part", "Transparency");
                 self.steps.push(Step {
                     step: "property-slider",
-                    passed: self.ui3.ok && (typed - 0.3).abs() < 1e-4 && n >= 250 && spec.is_some_and(|s| (s.step() - 0.05).abs() < 1e-9),
+                    passed: self.ui3.ok && (typed - 0.3).abs() < 1e-4 && n >= 80 && spec.is_some_and(|s| (s.step() - 0.05).abs() < 1e-9),
                     detail: format!(
-                        "{}; typed 0.3 → {typed:.3}; {n} properties with Studio's UIMinimum / UIMaximum get a slider (Part.Transparency step {:?})",
+                        "{}; typed 0.3 → {typed:.3}; {n} properties have a slider (Part.Transparency step {:?})",
                         self.ui3.notes.join("; "),
                         spec.map(|s| s.step())
                     ),

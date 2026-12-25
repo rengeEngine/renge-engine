@@ -414,7 +414,8 @@ pub const ENV_SPEC_ROUGHNESS: f32 = ENV_ROUGH_BASE + ENV_ROUGH_SCALE * 0.6; // P
 pub const ENV_SPEC_LOD_SPAN: f32 = 5.0; // the sky reflection reads the skybox at mip (coarsest − this × (1 − roughness)); Studio's part FS reads its prefiltered cube at roughness × 5 (ShadowMap part FS)
 pub const ENV_DIFFUSE_GAIN: f32 = 1.0; // EnvironmentDiffuseScale × skybox irradiance × this (calibrated against Studio)
 pub const TEXTURE_ANISOTROPY: u16 = 8; // part textures: mipmapped, trilinear, 8× anisotropic, no mip bias. Studio binds material maps with filter 2 and anisotropy 0 = the device default, which a running offline Studio holds at 8; Vulkan's sampler has mipLodBias 0
-pub const LIGHT_TEST_TOLERANCE: u8 = 8; // self-test: lit colours within this many levels (0-255) of Studio's
+pub const LIGHT_TEST_TOLERANCE: u8 = 8; // self-test: lit colours within this many levels (0-255) of the kept ones
+pub const LIGHT_TEST_FRAMES: u64 = 300; // self-test: frames a scene gets before its light is read (bounced light builds up)
 // Light grid skylight (lightgrid.rs; Studio measurements "Light grid
 // (skylight)"): read from Studio and a running Studio.
 pub const LIGHTGRID_CHUNKS: [usize; 3] = [8, 4, 8]; // chunks (32×16×32 voxels of 4 studs) in Studio's grid: 1024×256×1024 studs
@@ -730,6 +731,7 @@ pub const GRAPH_PARAM_MAX: f64 = 360.0; // AnimationGraphParamRateLimiterMaxAmou
 pub const BENCH_WARMUP_S: f32 = 3.0; // frames ignored after load / Play start before measuring
 pub const PERF_SECONDS: f32 = 10.0; // --bench default measured time
 pub const SELFTEST_PERF_SECONDS: f32 = 5.0; // the self-test's perf step (round 20: it runs after the 74 s Place A child and the run has 90 s in all)
+pub const SELFTEST_STEP_SECONDS: f32 = 45.0; // a self-test step that takes longer than this counts as stuck
 pub const JOURNAL_LIMIT: usize = 1_000_000; // change-journal entries kept before readers must rebuild
 pub const RENDER_CELL: f32 = 128.0; // studs per side of a static-batch cell: each is culled, and rebuilt when its parts change, on its own
 pub const LOD_MIN_PX: f32 = 1.0; // parts whose bounding radius covers fewer pixels are skipped

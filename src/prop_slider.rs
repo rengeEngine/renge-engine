@@ -1,13 +1,8 @@
-//! Studio's slider editor for ranged number properties. A property gets one when
-//! Studio's ReflectionMetadata.xml gives it UIMinimum and UIMaximum (303
-//! members: Transparency, Reflectance, Lighting.Brightness / ClockTime /
-//! ShadowSoftness, Sound.Volume, ParticleEmitter.Rate…). The step is
-//! (UIMaximum − UIMinimum) / UINumTicks, and 20 steps when UINumTicks is
-//! missing (measured: Transparency moves in 0.05, ParticleEmitter.Drag
-//! 0–5 in 0.25, Lighting.ShadowSoftness with 100 ticks in 0.01).
-//! SliderScaling "Square" spaces the values quadratically along the track.
+//! The slider for number properties that have a useful range (`RANGES`):
+//! transparency, brightness, volume, time of day and so on. A value outside
+//! the range can still be typed.
 //!
-//! The editor, measured on a selected Transparency row: a 65-px spin box
+//! How it looks: a 65-px spin box
 //! (the value, then up / down arrows in its last 12 px) on (40, 41, 49),
 //! then the slider: a 9 × 14 handle (53, 55, 65) with a (32, 34, 39) edge
 //! over a 2-px (53, 55, 65) groove, the handle's centre running from 4 px
@@ -24,7 +19,7 @@ pub const HANDLE: Color32 = Color32::from_rgb(53, 55, 65);
 pub const HANDLE_EDGE: Color32 = Color32::from_rgb(32, 34, 39);
 pub const HANDLE_W: f32 = 9.0;
 pub const HANDLE_H: f32 = 14.0;
-/// Steps across the range when ReflectionMetadata gives no UINumTicks.
+/// Steps across the range unless `RANGES` says otherwise.
 pub const DEFAULT_TICKS: f64 = 20.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,66 +61,119 @@ impl SliderSpec {
     }
 }
 
-/// UIMinimum / UIMaximum / UINumTicks / SliderScaling by (class, member),
-/// read from Studio's ReflectionMetadata.xml at run time.
-pub fn ranges() -> &'static HashMap<(String, String), SliderSpec> {
-    static M: OnceLock<HashMap<(String, String), SliderSpec>> = OnceLock::new();
-    static EMPTY: std::sync::LazyLock<HashMap<(String, String), SliderSpec>> =
-        std::sync::LazyLock::new(HashMap::new);
-    if let Some(m) = M.get() {
-        return m;
-    }
-    let Some(text) = renge_core::assets::read_studio_text("ReflectionMetadata.xml") else {
-        return &EMPTY;
-    };
-    let mut out = HashMap::new();
-    parse(&text, &mut out);
-    if out.is_empty() {
-        return &EMPTY;
-    }
-    M.get_or_init(|| out)
+/// Class, member, lowest, highest, steps. A subclass has its superclass's.
+/// With `true` the steps are finer near the lowest value.
+#[rustfmt::skip]
+const RANGES: &[(&str, &str, f64, f64, f64, bool)] = &[
+    ("Atmosphere", "Density", 0.0, 1.0, 100.0, false),
+    ("Atmosphere", "Glare", 0.0, 10.0, 100.0, false),
+    ("Atmosphere", "Haze", 0.0, 10.0, 100.0, false),
+    ("Atmosphere", "Offset", 0.0, 1.0, 100.0, false),
+    ("BasePart", "Reflectance", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("BasePart", "Transparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Beam", "Brightness", 0.0, 10.0, 100.0, false),
+    ("Beam", "LightEmission", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Beam", "LightInfluence", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Beam", "Width0", 0.0, 10.0, 100.0, false),
+    ("Beam", "Width1", 0.0, 10.0, 100.0, false),
+    ("BloomEffect", "Intensity", 0.0, 1.0, 100.0, false),
+    ("BloomEffect", "Size", 0.0, 56.0, 56.0, false),
+    ("BloomEffect", "Threshold", 0.0, 4.0, 80.0, false),
+    ("BlurEffect", "Size", 0.0, 56.0, 56.0, false),
+    ("Camera", "FieldOfView", 1.0, 120.0, 119.0, false),
+    ("CanvasGroup", "GroupTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Clouds", "Cover", 0.0, 1.0, 100.0, false),
+    ("Clouds", "Density", 0.0, 1.0, 100.0, false),
+    ("ColorCorrectionEffect", "Brightness", -1.0, 1.0, 200.0, false),
+    ("ColorCorrectionEffect", "Contrast", -1.0, 1.0, 200.0, false),
+    ("ColorCorrectionEffect", "Saturation", -1.0, 1.0, 200.0, false),
+    ("Decal", "Transparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("DepthOfFieldEffect", "FarIntensity", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("DepthOfFieldEffect", "FocusDistance", 0.0, 200.0, 200.0, false),
+    ("DepthOfFieldEffect", "InFocusRadius", 0.0, 50.0, 100.0, false),
+    ("DepthOfFieldEffect", "NearIntensity", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("DistortionSoundEffect", "Level", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("EchoSoundEffect", "Delay", 0.01, 5.0, 499.0, false),
+    ("EchoSoundEffect", "Feedback", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Fire", "Heat", -25.0, 25.0, 50.0, false),
+    ("Fire", "Size", 2.0, 30.0, 28.0, false),
+    ("GuiObject", "BackgroundTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("GuiObject", "Rotation", -180.0, 180.0, 72.0, false),
+    ("Highlight", "FillTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Highlight", "OutlineTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Humanoid", "MaxSlopeAngle", 0.0, 89.0, 89.0, false),
+    ("ImageButton", "ImageTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ImageLabel", "ImageTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Light", "Brightness", 0.0, 40.0, 400.0, true),
+    ("Lighting", "Brightness", 0.0, 10.0, 100.0, false),
+    ("Lighting", "ClockTime", 0.0, 24.0, 96.0, false),
+    ("Lighting", "EnvironmentDiffuseScale", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Lighting", "EnvironmentSpecularScale", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Lighting", "ExposureCompensation", -3.0, 3.0, 60.0, false),
+    ("Lighting", "GeographicLatitude", -90.0, 90.0, 180.0, false),
+    ("Lighting", "ShadowSoftness", 0.0, 1.0, 100.0, false),
+    ("MaterialVariant", "StudsPerTile", 0.5, 50.0, 99.0, false),
+    ("ParticleEmitter", "Brightness", 0.0, 10.0, 100.0, false),
+    ("ParticleEmitter", "Drag", 0.0, 5.0, DEFAULT_TICKS, false),
+    ("ParticleEmitter", "LightEmission", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ParticleEmitter", "LightInfluence", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ParticleEmitter", "Rate", 0.0, 500.0, 500.0, true),
+    ("ParticleEmitter", "ShapePartial", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ParticleEmitter", "TimeScale", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ParticleEmitter", "VelocityInheritance", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("PitchShiftSoundEffect", "Octave", 0.5, 2.0, 30.0, false),
+    ("PointLight", "Range", 0.0, 60.0, 60.0, false),
+    ("ReverbSoundEffect", "Density", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("ReverbSoundEffect", "Diffusion", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Sky", "MoonAngularSize", 0.0, 60.0, 60.0, false),
+    ("Sky", "StarCount", 0.0, 5000.0, 50.0, false),
+    ("Sky", "SunAngularSize", 0.0, 60.0, 60.0, false),
+    ("Smoke", "Opacity", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Smoke", "RiseVelocity", -25.0, 25.0, 50.0, false),
+    ("Smoke", "Size", 0.1, 100.0, 999.0, true),
+    ("Sound", "PlaybackSpeed", 0.0, 4.0, 80.0, false),
+    ("Sound", "Volume", 0.0, 10.0, 1000.0, true),
+    ("SoundGroup", "Volume", 0.0, 10.0, 1000.0, true),
+    ("SpotLight", "Angle", 0.0, 180.0, 180.0, false),
+    ("SpotLight", "Range", 0.0, 60.0, 60.0, false),
+    ("SunRaysEffect", "Intensity", 0.0, 1.0, 100.0, false),
+    ("SunRaysEffect", "Spread", 0.0, 1.0, 100.0, false),
+    ("SurfaceGui", "Brightness", 0.0, 10.0, 100.0, false),
+    ("SurfaceGui", "LightInfluence", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("SurfaceLight", "Angle", 0.0, 180.0, 180.0, false),
+    ("SurfaceLight", "Range", 0.0, 60.0, 60.0, false),
+    ("Terrain", "WaterReflectance", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Terrain", "WaterTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Terrain", "WaterWaveSize", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Terrain", "WaterWaveSpeed", 0.0, 100.0, 100.0, false),
+    ("TextBox", "TextTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("TextButton", "TextTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("TextLabel", "TextTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Trail", "Brightness", 0.0, 10.0, 100.0, false),
+    ("Trail", "Lifetime", 0.01, 20.0, 1999.0, true),
+    ("Trail", "LightEmission", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("Trail", "LightInfluence", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("UIGradient", "Rotation", -180.0, 180.0, 72.0, false),
+    ("UIStroke", "Thickness", 0.0, 10.0, DEFAULT_TICKS, false),
+    ("UIStroke", "Transparency", 0.0, 1.0, DEFAULT_TICKS, false),
+    ("VideoFrame", "Volume", 0.0, 10.0, 1000.0, true),
+    ("ViewportFrame", "ImageTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
+];
+
+/// `RANGES` by class and member.
+pub fn ranges() -> &'static HashMap<(&'static str, &'static str), SliderSpec> {
+    static M: OnceLock<HashMap<(&'static str, &'static str), SliderSpec>> = OnceLock::new();
+    M.get_or_init(|| {
+        RANGES.iter().map(|&(class, name, min, max, ticks, square)| ((class, name), SliderSpec { min, max, ticks, square })).collect()
+    })
 }
 
-fn parse(text: &str, out: &mut HashMap<(String, String), SliderSpec>) {
-    let field = |chunk: &str, name: &str| -> Option<String> {
-        ["string", "double", "float", "int"].iter().find_map(|tag| {
-            let key = format!("<{tag} name=\"{name}\">");
-            let i = chunk.find(&key)? + key.len();
-            let j = chunk[i..].find('<')? + i;
-            Some(chunk[i..j].trim().to_string())
-        })
-    };
-    for chunk in text.split("<Item class=\"ReflectionMetadataClass\"").skip(1) {
-        let head = chunk.split("</Properties>").next().unwrap_or("");
-        let Some(class) = field(head, "Name") else {
-            continue;
-        };
-        for mem in chunk.split("<Item class=\"ReflectionMetadataMember\"").skip(1) {
-            let mh = mem.split("</Properties>").next().unwrap_or("");
-            let Some(name) = field(mh, "Name") else {
-                continue;
-            };
-            let num = |n: &str| field(mh, n).and_then(|v| v.parse::<f64>().ok());
-            let (Some(min), Some(max)) = (num("UIMinimum"), num("UIMaximum")) else {
-                continue;
-            };
-            if max <= min {
-                continue;
-            }
-            let ticks = num("UINumTicks").filter(|t| *t >= 1.0).unwrap_or(DEFAULT_TICKS);
-            let square = field(mh, "SliderScaling").is_some_and(|s| s.eq_ignore_ascii_case("Square"));
-            out.insert((class.clone(), name), SliderSpec { min, max, ticks, square });
-        }
-    }
-}
-
-/// The slider for `class.prop`, looking through its superclasses (Studio
-/// lists BasePart.Transparency under BasePart).
+/// The slider for `class.prop`, looking through its superclasses.
 pub fn spec_for(class: &str, prop: &str) -> Option<SliderSpec> {
     let map = ranges();
     let db = renge_core::doc::db();
     let desc = db.classes.get(class)?;
-    db.superclasses_iter(desc).find_map(|c| map.get(&(c.name.to_string(), prop.to_string())).copied())
+    db.superclasses_iter(desc).find_map(|c| map.get(&(c.name.as_ref(), prop)).copied())
 }
 
 /// The slider's track: the handle's centre runs from `min_x` to `max_x`.
@@ -161,8 +209,8 @@ pub fn fraction_at(slider: Rect, x: f32) -> f64 {
 mod tests {
     use super::*;
 
-    /// The rules measured in Studio: 0.05 steps with no ticks on 0–1, 0.25
-    /// on 0–5, 0.01 with 100 ticks; Square spaces values quadratically.
+    /// 0.05 steps on 0–1, 0.25 on 0–5, 0.01 with 100 steps; `square` spaces
+    /// the values quadratically.
     #[test]
     fn slider_steps() {
         let t = SliderSpec { min: 0.0, max: 1.0, ticks: DEFAULT_TICKS, square: false };
@@ -176,17 +224,29 @@ mod tests {
         let sq = SliderSpec { min: 0.0, max: 10.0, ticks: 1000.0, square: true };
         assert_eq!(sq.value_at(0.5), 2.5);
         assert!((sq.fraction(2.5) - 0.5).abs() < 1e-9);
-        let mut m = HashMap::new();
-        parse(
-            r#"<Item class="ReflectionMetadataClass"><Properties><string name="Name">BasePart</string></Properties>
-            <Item class="ReflectionMetadataMember"><Properties><string name="Name">Transparency</string>
-            <double name="UIMinimum">0</double><double name="UIMaximum">1</double></Properties></Item>
-            <Item class="ReflectionMetadataMember"><Properties><string name="Name">Volume</string>
-            <double name="UIMinimum">0</double><double name="UIMaximum">10</double><double name="UINumTicks">1000</double>
-            <string name="SliderScaling">Square</string></Properties></Item></Item>"#,
-            &mut m,
-        );
-        assert_eq!(m[&("BasePart".to_string(), "Transparency".to_string())].ticks, 20.0);
-        assert!(m[&("BasePart".to_string(), "Volume".to_string())].square);
+    }
+
+    /// Every range is for a number property that exists and can be set, and
+    /// a new instance's own value is inside it.
+    #[test]
+    fn ranges_fit_their_properties() {
+        let db = renge_core::doc::db();
+        assert_eq!(ranges().len(), RANGES.len(), "a property is listed twice");
+        for &(class, name, min, max, ticks, _) in RANGES {
+            let c = db.classes.get(class).unwrap_or_else(|| panic!("no class {class}"));
+            assert!(c.properties.contains_key(name), "no property {class}.{name}");
+            assert!(max > min && ticks >= 1.0, "{class}.{name}");
+            let value = match c.default_properties.get(name) {
+                Some(rbx_dom_weak::types::Variant::Float32(v)) => Some(*v as f64),
+                Some(rbx_dom_weak::types::Variant::Float64(v)) => Some(*v),
+                Some(rbx_dom_weak::types::Variant::Int32(v)) => Some(*v as f64),
+                _ => None,
+            };
+            if let Some(v) = value {
+                assert!((min..=max).contains(&v), "{class}.{name} starts at {v}, outside {min} to {max}");
+            }
+        }
+        assert!(spec_for("Part", "Transparency").is_some_and(|s| (s.step() - 0.05).abs() < 1e-9));
+        assert!(spec_for("Part", "Name").is_none());
     }
 }

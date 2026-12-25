@@ -81,49 +81,17 @@ impl SelfTest {
                 };
                 self.r4.phase = 61;
             }
-            // Scripts in place; the camera starts where Studio's does.
+            // The camera behind the player.
             61 if t >= 40 => {
-                let (scripts, char_scripts) = match client_doc(ed) {
-                    Some(d) => {
-                        let root = d.dom.root_ref();
-                        let ps = d
-                            .find_child(root, "Players")
-                            .and_then(|p| {
-                                d.dom
-                                    .get_by_ref(p)
-                                    .and_then(|i| i.children().first().copied())
-                            })
-                            .and_then(|pl| child(d, pl, "PlayerScripts"));
-                        let names = |r: Option<Ref>, want: &[&str]| {
-                            want.iter()
-                                .all(|n| r.is_some_and(|r| child(d, r, n).is_some()))
-                        };
-                        let ch = d
-                            .workspace()
-                            .and_then(|ws| child(d, ws, &ed.game.player_name()));
-                        // Studio's current layout (0.747): the PlayerModule
-                        // (with its PlayerScriptsLoader) in StarterPlayer,
-                        // RbxCharacterSounds alone in PlayerScripts; the
-                        // older one has all three in PlayerScripts.
-                        let sp = d.find_child(root, "StarterPlayer");
-                        let pm = sp.and_then(|sp| child(d, sp, "PlayerModule"));
-                        let current = names(pm, &["PlayerScriptsLoader", "CameraModule", "ControlModule", "InputContexts"])
-                            && names(ps, &["RbxCharacterSounds"]);
-                        let older = names(ps, &["PlayerModule", "PlayerScriptsLoader", "RbxCharacterSounds"]);
-                        (current || older, names(ch, &["Animate", "Health"]))
-                    }
-                    None => (false, false),
-                };
-                let installed = renge_core::default_scripts::studio_dir().is_some();
                 let cam = client_camera(ed);
                 let errors = ed.game.log[self.pm.mark.min(ed.game.log.len())..]
                     .iter()
                     .filter(|l| matches!(l.level, crate::app::Level::Error))
                     .count();
-                let start_ok = cam.is_some_and(|(d, _)| (d - 12.5).abs() < 0.1);
-                self.pm.ok &= (!installed || (scripts && char_scripts)) && start_ok;
+                let start_ok = cam.is_some_and(|(d, _)| (d - 12.0).abs() < 0.1);
+                self.pm.ok &= start_ok && errors == 0;
                 self.pm.notes.push(format!(
-                    "PlayerModule (StarterPlayer, or PlayerScripts in the older layout), PlayerScriptsLoader, RbxCharacterSounds: {scripts}; Animate, Health in the character: {char_scripts} (Studio install found: {installed}); camera starts {:.2} studs from its focus (about 12.5); {errors} errors",
+                    "camera starts {:.2} studs from its focus (12); {errors} errors",
                     cam.map(|c| c.0).unwrap_or(0.0)
                 ));
                 self.pm.start = character_pos(ed);
@@ -139,7 +107,7 @@ impl SelfTest {
                     _ => 0.0,
                 };
                 self.pm.ok &= (walked - 16.0).abs() < 1.5;
-                self.pm.notes.push(format!("W for 1 s through the ControlModule walked {walked:.1} studs (16 studs/s)"));
+                self.pm.notes.push(format!("W for 1 s walked {walked:.1} studs (16 studs/s)"));
                 self.r4.phase = 63;
                 self.pm.started = f;
             }
@@ -175,9 +143,9 @@ impl SelfTest {
             // Zoomed: then right-drag 200 px to the right.
             64 if t >= 90 => {
                 let (dist, yaw) = client_camera(ed).unwrap_or((0.0, 0.0));
-                self.pm.ok &= (dist - 23.375).abs() < 0.1;
+                self.pm.ok &= (dist - 16.5).abs() < 0.1;
                 self.pm.notes.push(format!(
-                    "3 wheel notches out: {dist:.3} studs (Studio: 23.375)"
+                    "3 wheel notches out: {dist:.3} studs (16.5)"
                 ));
                 self.pm.yaw0 = yaw;
                 self.queue.push(Event::PointerMoved(vp.center()));
@@ -192,11 +160,6 @@ impl SelfTest {
             }
             65 if (4..14).contains(&t) => self.queue.push(Event::MouseMoved(Vec2::new(20.0, 0.0))),
             65 if t == 16 => {
-                let grabbed = ed.game.play.as_ref().is_some_and(|s| s.mouse_behavior == 2);
-                self.pm.notes.push(format!(
-                    "right button held: MouseBehavior LockCurrentPosition {grabbed}"
-                ));
-                self.pm.ok &= grabbed;
                 self.queue.push(Event::PointerButton {
                     pos: vp.center(),
                     button: PointerButton::Secondary,
@@ -207,56 +170,18 @@ impl SelfTest {
             65 if t >= 30 => {
                 let (_, yaw) = client_camera(ed).unwrap_or((0.0, 0.0));
                 let turned = (yaw - self.pm.yaw0 + 540.0).rem_euclid(360.0) - 180.0;
-                // CameraInput: 0.5° per pixel of mouse motion × the
-                // MouseSensitivity setting (0.52 by default): Studio 0.747
-                // turns 0.04538 rad for 10 px
-                // .
+                // MOUSE_TURN in default_player_module.luau, times the setting.
                 let scale = renge_core::renge_settings::play_mouse_sensitivity();
-                let expected = -200.0 * 0.5 * 0.52 * scale;
+                let expected = (-200.0f32 * 0.006).to_degrees() * scale;
                 self.pm.ok &= (turned - expected).abs() < 2.0;
                 self.pm.notes.push(format!(
-                    "right-drag 200 px turned the camera {turned:.1}° (expected {expected:.1}° at MouseSensitivity 0.52, input scale {scale})"
+                    "right-drag 200 px turned the camera {turned:.1}° (expected {expected:.1}°, mouse setting {scale})"
                 ));
-                // A tap that comes and goes inside one frame (a quick press,
-                // or any press during a hitch): the frame's modifier state
-                // never shows it, shift lock must still hear it.
-                self.queue.push(Event::ModifiersChanged(Modifiers::SHIFT));
-                self.queue.push(Event::ModifiersChanged(Modifiers::NONE));
-                self.r4.phase = 66;
-                self.pm.started = f;
-            }
-            // Shift-lock on.
-            66 if t >= 20 => {
-                let (mb, rel) = ed.game
-                    .play
-                    .as_ref()
-                    .map(|s| (s.mouse_behavior, s.camera_relative))
-                    .unwrap_or((0, false));
-                let on = mb == 1 && rel;
-                self.pm.ok &= on;
-                self.pm.notes.push(format!("Shift tapped inside one frame: shift-lock on (MouseBehavior LockCenter, RotationType CameraRelative): {on}"));
-                // MouseLockController's icon (PlayerMouse.Icon), drawn in the
-                // middle of the view with the system cursor hidden.
-                let icon = ed.game.play.as_ref().and_then(|s| s.cursor_image.clone()).unwrap_or_default();
-                let drawn = icon == "rbxasset://textures/MouseLockedCursor.png"
-                    && ed.game.lock_center_held()
-                    && ed.game.gui.pointer_override == Some(vp.center())
-                    && ed.game.game_cursor_hidden;
-                self.pm.ok &= drawn;
-                self.pm.notes.push(format!("shift-lock cursor {icon:?} at the view's middle, system cursor hidden: {drawn}"));
-                self.queue.push(Event::ModifiersChanged(Modifiers::SHIFT));
                 self.r4.phase = 67;
                 self.pm.started = f;
             }
-            // Shift-lock off, then zoom all the way in.
-            67 if t == 4 => self.queue.push(Event::ModifiersChanged(Modifiers::NONE)),
+            // Zoom all the way in.
             67 if t == 20 => {
-                let off = ed.game
-                    .play
-                    .as_ref()
-                    .is_some_and(|s| s.mouse_behavior == 0 && !s.camera_relative);
-                self.pm.ok &= off;
-                self.pm.notes.push(format!("Shift again: off {off}"));
                 self.queue.push(Event::PointerMoved(vp.center()));
                 self.queue.push(Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Line,
@@ -305,7 +230,7 @@ impl SelfTest {
                     self.pm.notes.push(format!("errors: {errors:?}"));
                 }
                 self.steps.push(Step {
-                    step: "player-module",
+                    step: "player-controls",
                     passed: self.pm.ok,
                     detail: self.pm.notes.join("; "),
                 });

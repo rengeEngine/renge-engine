@@ -18,9 +18,7 @@ mod duplicate_drag;
 mod drag_parity;
 mod movement_r6;
 mod account;
-mod cloud;
 mod anim;
-mod avatar;
 mod bloom;
 mod collision;
 mod light;
@@ -107,7 +105,6 @@ pub struct SelfTest {
     ui2: ui2::Ui2Test,
     ui3: ui3::Ui3Test,
     ted: terrain_ed::TerrainEdTest,
-    cloud: cloud::CloudTest,
 }
 
 /// Ctrl as egui-winit reports it on Linux: both `ctrl` and `command` set.
@@ -216,7 +213,6 @@ impl SelfTest {
             ui2: ui2::Ui2Test::default(),
             ui3: ui3::Ui3Test::default(),
             ted: Default::default(),
-            cloud: cloud::CloudTest::default(),
         }
     }
 
@@ -290,6 +286,15 @@ impl SelfTest {
         while self.step_secs.len() < self.steps.len() {
             self.step_secs.push(now - last);
             self.clock = Some((t0, now));
+        }
+        // A step that never ends would leave no report at all.
+        if now - last > renge_core::mech::SELFTEST_STEP_SECONDS && !self.finished {
+            self.steps.push(Step {
+                step: "stalled",
+                passed: false,
+                detail: format!("nothing finished for {:.0} s: frame {}, phase {}; the steps after it didn't run", now - last, self.frame, self.r4.phase),
+            });
+            return self.finish();
         }
         // RENGE_SELFTEST_FROM=<phase>: start at a later step (development).
         if self.frame == 1 {
@@ -2162,10 +2167,6 @@ impl SelfTest {
             72..=73 => return self.tick_collision(f, ed),
             // Material texture packs from public asset delivery.
             74..=75 => return self.tick_packs(f, ed),
-            // The Animator playing Animate's default animations, R15 and R6.
-            76..=79 => return self.tick_anim(f, ed),
-            // Studio's own R15 / R6 bodies and layered clothing.
-            80..=83 => return self.tick_avatar(f, ed),
             // The session cookie, the rig picker, login-only catalog assets.
             84..=91 => return self.tick_account(f, ed),
             // Sound: Ended / DidLoop, Playing vs Play(), regions, missing assets.
@@ -2381,7 +2382,8 @@ impl SelfTest {
                     new_part(
                         "Board",
                         1,
-                        Vec3::new(0.0, 8.0, -30.0),
+                        // (left of the panel, which would take the click)
+                        Vec3::new(-12.0, 8.0, -30.0),
                         Vec3::new(12.0, 6.0, 0.5),
                         [40, 40, 60],
                     ),

@@ -93,7 +93,7 @@ fn named(ed: &Editor, parent: Ref, name: &str) -> Option<Ref> {
 /// The fixture's Hello script in the open place.
 fn hello(ed: &Editor) -> Option<Ref> {
     let root = ed.game.doc.dom.root_ref();
-    let sss = named(ed, root, "ServerScriptService")?;
+    let sss = ed.game.doc.find_child(root, "ServerScriptService")?;
     let server = named(ed, sss, "Server")?;
     named(ed, server, "Hello")
 }
@@ -137,7 +137,7 @@ impl SelfTest {
                     .chain(self.pj.before.keys().filter(|p| !after.contains_key(*p)).map(|p| format!("{} (gone)", p.display())))
                     .collect();
                 let root = ed.game.doc.dom.root_ref();
-                let shared = named(ed, root, "ReplicatedStorage").and_then(|rs| named(ed, rs, "Shared"));
+                let shared = ed.game.doc.find_child(root, "ReplicatedStorage").and_then(|rs| named(ed, rs, "Shared"));
                 let class = |n: &str| {
                     shared
                         .and_then(|s| named(ed, s, n))

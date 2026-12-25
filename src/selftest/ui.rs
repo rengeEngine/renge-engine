@@ -280,16 +280,19 @@ impl SelfTest {
                 self.ui.ok &= stopped;
                 self.ui.notes.push(format!("Stop stopped it: {stopped}"));
                 // Test Here: Play with the character at the camera.
+                // (its longer name moves the buttons: press once they are drawn)
                 ed.ui.run_type = RunType::TestHere;
                 self.ui.cam0 = ed.game.cam.pos;
+            }
+            (104, 24) => {
                 let c = ed.ui_rects.get("test.play").map(|r| r.center()).unwrap_or_default();
                 press(&mut self.queue, c, true);
             }
-            (104, 22) => {
+            (104, 25) => {
                 let c = ed.ui_rects.get("test.play").map(|r| r.center()).unwrap_or_default();
                 press(&mut self.queue, c, false);
             }
-            (104, 26) => {
+            (104, 30) => {
                 let mode = ed.game.play.as_ref().map(|p| p.mode);
                 let here = ed.game.play_here == Some(self.ui.cam0);
                 self.ui.ok &= mode == Some(RunMode::Play) && here;

@@ -1,4 +1,4 @@
-//! Self-test steps for round 10 (then "cloud-place", selftest/cloud.rs):
+//! Self-test steps for round 10:
 //!
 //! - "account-session": the session cookie (login keyring, else the import
 //!   file) is checked with Classic; signed in shows the profile; the display
@@ -106,7 +106,7 @@ impl SelfTest {
                         passed: true,
                         detail: "signed out: the dynamic head and catalog clothing need a session (not run)".into(),
                     });
-                    self.r4.phase = 90;
+                    self.r4.phase = 94;
                     return false;
                 }
                 ed.set_document(place(Some(1), true));
@@ -130,12 +130,9 @@ impl SelfTest {
                 }
                 self.step_catalog(ed, fit);
                 ed.stop_play();
-                // Next a place from Classic (selftest/cloud.rs), still signed
-                // in; it signs out after, for the rest of the run.
-                self.r4.phase = 90;
+                // Signed out for the rest of the run.
+                self.r4.phase = 94;
             }
-            // A place stored on Classic (round 27).
-            90 => return self.tick_cloud(f, ed),
             _ => {}
         }
         false
@@ -174,9 +171,6 @@ impl SelfTest {
                 notes.push(format!("no cookie, but the state is {other:?}"));
             }
         }
-        let upload = super::cloud::mock_session_upload();
-        notes.push(format!("local place upload: cookie authentication, CSRF retry, revision poll and exact bytes: {upload}"));
-        ok &= upload;
         // A cookie Classic doesn't know: "signed out", never echoed, and the
         // display cache doesn't answer for it.
         let fake_value = "renge-selftest-not-a-real-session-0123456789";
