@@ -189,6 +189,12 @@ const BUILTIN_PALETTE_SPECS: &[BuiltinPaletteSpec] = &[
         editor_action: false,
     },
     BuiltinPaletteSpec {
+        id: "panel_docs",
+        title: "Panel: Docs",
+        description: "Classes, members, enums and guides",
+        editor_action: false,
+    },
+    BuiltinPaletteSpec {
         id: "file_sync",
         title: "Panel: File Sync",
         description: "Open the File Sync panel",

@@ -1,0 +1,138 @@
+# What classes and members are for, in a sentence or two, shown by the Docs
+# panel (src/doc_viewer.rs). `Class: text` or `Class.Member: text`, where the
+# class is the one that declares the member. Add a line for anything people
+# have to look up.
+Accessory: Something a character wears. It attaches itself to the body when it is put in a character.
+Animation: Points at an animation. Load it with an Animator to play it.
+AnimationTrack: An animation being played on one character, from Animator:LoadAnimation.
+Animator: Plays animations on a Humanoid or an AnimationController.
+Animator.LoadAnimation: Gets an Animation ready to play on this character and returns its AnimationTrack.
+Attachment: A point on a part, with a direction. Constraints, beams, trails and effects hang on them.
+BasePart: What every solid thing in the world has in common: size, place, look and physics.
+BasePart.Anchored: An anchored part stays where it is: no gravity, and nothing pushes it.
+BasePart.CanCollide: Off, other things pass through it. Touched can still fire.
+BasePart.CanTouch: Whether Touched and TouchEnded fire for it.
+BasePart.CanQuery: Whether raycasts and overlap checks find it.
+BasePart.CFrame: Where the part is and which way it faces.
+BasePart.Position: Where the middle of the part is, in studs.
+BasePart.Size: How big the part is, in studs.
+BasePart.Color: The part's color.
+BasePart.Material: What the part looks and feels like. It also sets how slippery and heavy it is.
+BasePart.Transparency: 0 is solid, 1 can't be seen.
+BasePart.Massless: Adds no weight to what it is welded to.
+BasePart.AssemblyLinearVelocity: How fast the part, and all that is joined to it, moves. Set it to throw something.
+BasePart.ApplyImpulse: Gives the part one push. Heavier parts move less.
+BasePart.SetNetworkOwner: Chooses which player's computer works out the part's physics. nil is the server.
+BasePart.Touched: Fires when another part starts touching this one. At least one of them has to move by physics.
+BasePart.TouchEnded: Fires when a part that was touching stops.
+Beam: A flat strip drawn between two Attachments.
+BillboardGui: A GUI that floats at a part and always faces the camera.
+BindableEvent: Lets scripts on the same side tell each other something. Use a RemoteEvent between server and client.
+BindableEvent.Fire: Calls everything connected to Event, with what you pass.
+BindableFunction: Lets a script ask another on the same side, and wait for the answer.
+Camera: What the player sees through. World.CurrentCamera is the one in use.
+Camera.CameraType: Set it to Scriptable to move the camera yourself.
+Camera.FieldOfView: How wide the view is, in degrees from top to bottom.
+ClickDetector: Makes the part it is in clickable.
+ClickDetector.MouseClick: Fires with the player who clicked.
+CollectionService: Puts tags on things and finds everything with a tag.
+CollectionService.GetTagged: Everything in the game with this tag.
+DataStoreService: Keeps data between play sessions.
+Debris: Removes things after a while.
+Debris.AddItem: Destroys the thing after this many seconds, without making the script wait.
+Decal: A picture on one side of a part.
+Explosion: Pushes parts away and breaks joints around it.
+Folder: Keeps things together. It does nothing by itself.
+Frame: A plain box in a GUI, and a good parent for other GUI things.
+GuiButton.Activated: Fires when the button is used: with a click, a tap or a gamepad.
+GuiObject.Position: Where it is in its parent: a share of the parent plus pixels.
+GuiObject.Size: How big it is: a share of its parent plus pixels.
+GuiObject.AnchorPoint: Which point of it Position places. 0.5, 0.5 is the middle.
+GuiObject.ZIndex: Higher is drawn on top.
+Highlight: Draws an outline and a tint around a part or model, through walls too if you like.
+HingeConstraint: Lets two parts turn around one axis, like a door. It can have a motor.
+HttpService: Asks web servers for things, and turns tables into JSON and back.
+Humanoid: Makes a model a character: it walks, jumps, has health and dies.
+Humanoid.Health: At 0 the character dies.
+Humanoid.WalkSpeed: How fast the character runs, in studs a second.
+Humanoid.JumpHeight: How high a jump goes, in studs.
+Humanoid.MoveTo: Walks to a point in a straight line. MoveToFinished says when it arrives.
+Humanoid.TakeDamage: Takes away health, unless a ForceField protects the character.
+Humanoid.Died: Fires once, when the character dies.
+Humanoid.Touched: Fires when any limb touches something, with that part and the limb.
+ImageLabel: A picture in a GUI.
+Instance: What everything in the game has in common: a name, a parent, children, attributes and tags.
+Instance.Name: What it is called. Several things can have the same name.
+Instance.Parent: What it is in. nil takes it out of the game without destroying it.
+Instance.Destroy: Removes it and everything in it for good, and disconnects its events.
+Instance.Clone: Makes a copy with everything in it. The copy has no parent yet.
+Instance.FindFirstChild: The child with this name, or nil if there is none.
+Instance.WaitForChild: The child with this name, waiting for it to appear. Use it in LocalScripts, where things may still be on their way.
+Instance.GetChildren: A table of everything directly in it.
+Instance.GetDescendants: A table of everything in it, at any depth.
+Object.IsA: Whether it is this class, or one that inherits from it.
+Instance.GetAttribute: The value of one of its attributes, or nil.
+Instance.SetAttribute: Gives it a value of your own, kept with the place and sent to players.
+Instance.ChildAdded: Fires when something is put directly in it.
+Object.Changed: Fires with a property's name when it changes.
+Lighting: The time of day, the sun, shadows, fog and the effects over the whole picture.
+LocalScript: Runs on a player's own computer. Use it for input, cameras and GUIs.
+MeshPart: A part with the shape of a 3D model.
+Model: Groups parts so that they can be moved and copied as one.
+Model.PrimaryPart: The part the model is placed by.
+PVInstance.PivotTo: Moves the whole model.
+ModuleScript: Code other scripts use with require. It returns one value.
+Part: A block, ball, cylinder or wedge: what most things are built of.
+Part.Shape: Block, ball, cylinder or wedge.
+ParticleEmitter: Gives off small pictures: smoke, sparks, magic.
+ParticleEmitter.Emit: Gives off this many at once.
+PathfindingService: Finds a way around walls for characters nobody plays.
+Player: Someone in the game. Their character is a model in the World.
+Player.Character: The player's body in the World, or nil while there is none.
+Player.CharacterAdded: Fires each time the player's character appears, also after dying.
+Player.UserId: The number that stays the same for this player. Save data under it, not under the name.
+Players: Everyone in the game.
+Players.LocalPlayer: The player at this computer. Only in LocalScripts: nil on the server.
+Players.PlayerAdded: Fires when someone joins.
+Players.PlayerRemoving: Fires just before someone leaves: the time to save.
+Players.GetPlayerFromCharacter: The player whose character this model is, or nil.
+PointLight: Lights everything around it.
+ProximityPrompt: A "press E to…" that shows when a player is near.
+ProximityPrompt.Triggered: Fires with the player who used it.
+RemoteEvent: Sends messages between the server and players. Check on the server what players send: anyone can send anything.
+RemoteEvent.FireServer: Sends to the server, from a LocalScript.
+RemoteEvent.FireClient: Sends to one player, from the server.
+RemoteEvent.FireAllClients: Sends to every player, from the server.
+RemoteEvent.OnServerEvent: Fires on the server, with the player who sent it first.
+RemoteEvent.OnClientEvent: Fires at the player, with what the server sent.
+RemoteFunction: Like a RemoteEvent, but waits for an answer.
+ReplicatedFirst: What a player gets first, for loading screens.
+ReplicatedStorage: For what the server and every player use: modules, models, RemoteEvents.
+RunService: Runs code every frame, and tells whether this is the server or a player.
+RunService.Heartbeat: Fires every frame after physics, with the seconds since the last one.
+RunService.RenderStepped: Fires every frame before the picture is drawn. Only for players.
+ScreenGui: Holds the GUI on a player's screen.
+Script: Runs on the server.
+ServerScriptService: For the server's scripts. Players never get what is in here.
+ServerStorage: For what only the server uses. Players never get what is in here.
+Sound: Plays a sound. In a part it comes from there, elsewhere it is heard everywhere.
+Sound.Play: Starts it from TimePosition.
+SpawnLocation: Where players appear.
+StarterGui: What is in here is copied to every player's screen.
+StarterPlayer: Settings and scripts every player starts with.
+SurfaceGui: A GUI on the side of a part.
+Terrain: Hills, caves and water.
+TextBox: Text the player can type in.
+TextButton: A button with text.
+TextLabel: Text in a GUI.
+Tool: Something a player can hold and use.
+Tool.Activated: Fires when the player clicks while holding it.
+Trail: Leaves a strip behind something that moves.
+TweenService: Changes properties smoothly over time.
+TweenService.Create: Makes a Tween from the current values to the ones you give. Call Play on it.
+UserInputService: Keys, the mouse, touches and gamepads. Only in LocalScripts.
+UserInputService.InputBegan: Fires when a key or button goes down. The second value is true if a GUI or the chat took it.
+WeldConstraint: Holds two parts together as they are.
+Workspace: The 3D world: everything in here is seen and takes part in physics.
+Workspace.Gravity: How hard things are pulled down, in studs a second, each second.
+WorldRoot.Raycast: Looks along a line and returns the first thing it hits, or nil. The direction's length is how far it looks.

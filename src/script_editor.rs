@@ -2235,6 +2235,7 @@ impl Editor {
         let mut goto = self.scripts.goto.get(&r).copied();
         let mut jump_range: Option<std::ops::Range<usize>> = None;
         let mut jump_target: Option<analysis::GotoTarget> = None;
+        let mut jump_docs: Option<crate::doc_viewer::Page> = None;
         let focused = ui.ctx().memory(|m| m.has_focus(editor_id));
         // The indent/pairs handler consumes Home, End and arrows and stores
         // the new selection before TextEdit runs. Snapshot it before dispatch.
@@ -3647,6 +3648,14 @@ impl Editor {
                                 if ui.input(|i| i.pointer.primary_clicked()) {
                                     jump_target = hover.as_ref().and_then(|h| h.goto.clone());
                                 }
+                            } else if let Some(page) = ctrl_held
+                                .then(|| crate::doc_viewer::Page::in_script(&buf.text, byte_idx, hover.as_ref().map(|h| h.title.as_str())))
+                                .flatten()
+                            {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                if ui.input(|i| i.pointer.primary_clicked()) {
+                                    jump_docs = Some(page);
+                                }
                             } else if !buf.autocomplete.open && (hover.is_some() || !hit_diags.is_empty()) {
                                 hover_card_data = Some((pos, hover, hit_diags));
                             } else if !buf.autocomplete.open && has_addon_hover_handlers {
@@ -4309,6 +4318,10 @@ impl Editor {
         if f12_goto {
             if let Some(cb) = cursor_byte {
                 jump_target = buf.analysis.goto_at(cb);
+                if jump_target.is_none() {
+                    let title = buf.analysis.hover_at(cb).map(|h| h.title.as_str());
+                    jump_docs = crate::doc_viewer::Page::in_script(&buf.text, cb, title);
+                }
             }
         }
 
@@ -4551,6 +4564,9 @@ impl Editor {
         }
         if req_next_tab {
             self.scripts.next_tab_requested = true;
+        }
+        if let Some(page) = jump_docs {
+            self.open_docs(page);
         }
         if let Some(target) = jump_target {
             match target {

@@ -95,6 +95,7 @@ pub const PLACEMENTS: &[Placement] = &[
     row("script", "Script", Center, &[], 0.0),
     row("play_client", "Play Client", Center, &[], 0.0),
     row("object_browser", "Object Browser", Center, &[], 0.0),
+    row("docs", "Docs", Center, &[], 0.0),
     // Right: Explorer above Properties, two groups (not tabbed together).
     row("explorer", "Scene", Right, &[Above("properties", 0.54)], 0.24),
     row("properties", "Inspector", Right, &[Below("explorer", 0.46)], 0.24),
@@ -208,6 +209,7 @@ impl Tab {
             Tab::Output => "output",
             Tab::Drafts => "drafts",
             Tab::Bytecode => "bytecode",
+            Tab::Docs => "docs",
             Tab::AvatarSettings => "avatar_settings",
             Tab::TerrainEditor => "terrain_editor",
             Tab::Toolbox => "toolbox",

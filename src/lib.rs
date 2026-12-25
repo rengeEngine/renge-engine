@@ -69,6 +69,7 @@ mod window_chrome;
 pub mod editor_layout;
 mod editor_chrome;
 pub mod bytecode_panel;
+pub mod doc_viewer;
 pub mod drafts_panel;
 pub mod live_drafts;
 pub mod live_scripting;

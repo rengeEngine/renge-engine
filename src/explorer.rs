@@ -1331,9 +1331,9 @@ impl Editor {
             }
             ui.separator();
             if item(ui, "Help", true) {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
-                    "https://create.online.invalid/docs/reference/engine/classes/{class}"
-                )));
+                if let Some(page) = crate::doc_viewer::Page::find(&class) {
+                    self.open_docs(page);
+                }
                 ui.close();
             }
         });

@@ -543,6 +543,7 @@ pub const WINDOW: &[M] = &[
         I("Tag Editor", "", "tag_editor"),
     ]),
     S,
+    I("Docs", "", "panel_docs"),
     I("Dock All Windows", "", "dock_all"),
     I("Reset Layout", "", "reset_layout"),
 ];
@@ -558,7 +559,8 @@ pub const STEAM: &[M] = &[
 
 pub const HELP: &[M] = &[
     I("Search Commands…", "F1", "command_palette"),
-    I("Luau Documentation", "", "documentation"),
+    I("Docs", "", "panel_docs"),
+    I("Luau Website", "", "documentation"),
     I("Setup Wizard…", "", "setup_screen"),
     S,
     I("Debug Logging", "", "debug_logging"),

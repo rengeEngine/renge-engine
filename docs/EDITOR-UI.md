@@ -66,6 +66,16 @@ at the end, with a + of their own.
 Lines from the server have a green bar, from a client a blue one. Warnings and errors
 have their own colors, and clicking an error goes to its line. The ⋯ menu adds times and sources.
 
+## Docs
+
+Help > Docs has every class, member and enum, and the guides from this folder. Types in it are
+links; back and forward are there, and on the mouse's side buttons. Ctrl-click (⌘ on a Mac) or
+F12 on an engine name in a script opens its page, and so does Help on a row of the Scene.
+
+The pages come from `api-dump.json`; the short explanations are lines in
+`src/doc_viewer/notes.txt`, and the guides are listed in `src/doc_viewer.rs`. For a picture:
+`--action docs:Part.Touched@3`.
+
 ## Testing a game
 
 Play (F5) starts as a player, Test Here at the camera, Run (F8) without a player. Server and Clients

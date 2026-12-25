@@ -151,7 +151,7 @@ impl Editor {
                 item(ui,label,"","unsupported_package");
             }
             ui.separator();
-            item(ui,"Help","","documentation");
+            item(ui,"Help","","panel_docs");
         });
         if let Some(ir) = popup_resp {
             self.ui.viewport_menu_rect = Some(ir.response.rect);

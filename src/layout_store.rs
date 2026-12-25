@@ -41,6 +41,7 @@ pub enum SavedTab {
     FileSync,
     Assistant,
     Generator,
+    Docs,
     Profiler,
     /// A dockable programmable addon panel keyed by `"{addon_id}:{panel_id}"`.
     Addon(String),
@@ -55,6 +56,7 @@ impl SavedTab {
             Tab::Output => SavedTab::Output,
             Tab::Drafts => SavedTab::Drafts,
             Tab::Bytecode => SavedTab::Bytecode,
+            Tab::Docs => SavedTab::Docs,
             Tab::AvatarSettings => SavedTab::AvatarSettings,
             Tab::TerrainEditor => SavedTab::TerrainEditor,
             Tab::Toolbox => SavedTab::Toolbox,
@@ -80,6 +82,7 @@ impl SavedTab {
             SavedTab::Output => Tab::Output,
             SavedTab::Drafts => Tab::Drafts,
             SavedTab::Bytecode => Tab::Bytecode,
+            SavedTab::Docs => Tab::Docs,
             SavedTab::AvatarSettings => Tab::AvatarSettings,
             SavedTab::TerrainEditor => Tab::TerrainEditor,
             SavedTab::AnimationEditor => return None,

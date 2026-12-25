@@ -65,6 +65,8 @@ pub enum Tab {
     Drafts,
     /// Luau Bytecode inspector panel (Window > Script > Bytecode).
     Bytecode,
+    /// Classes, enums and guides (Help > Docs): src/doc_viewer.rs.
+    Docs,
     /// Studio's Character Settings (File > Character Settings).
     AvatarSettings,
     /// Studio's Terrain Editor (Home / View > Terrain Editor).
@@ -109,6 +111,7 @@ impl Tab {
             Tab::Output => "Output",
             Tab::Drafts => "Drafts",
             Tab::Bytecode => "Bytecode",
+            Tab::Docs => "Docs",
             Tab::AvatarSettings => "Character Settings",
             Tab::TerrainEditor => "Terrain Editor",
             Tab::Toolbox => "Toolbox",
@@ -461,6 +464,7 @@ pub struct Editor {
     pub part_comments: crate::part_comments::PartCommentsState,
     /// Luau Bytecode inspector panel state (src/bytecode_panel.rs).
     pub bytecode_panel: crate::bytecode_panel::BytecodePanelState,
+    pub docs: crate::doc_viewer::DocViewer,
     /// Requests switching to the main viewport tab.
     pub switch_to_viewport: bool,
     /// In-flight yielding Command Bar evaluations `(play_side, eval_id)`.
@@ -905,6 +909,7 @@ impl RengeApp {
             drafts_panel: Default::default(),
             part_comments: Default::default(),
             bytecode_panel: Default::default(),
+            docs: Default::default(),
             switch_to_viewport: false,
             command_evals: Vec::new(),
             command_eval_seq: 0,
@@ -4314,6 +4319,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Output => self.ed.output_ui(ui),
             Tab::Drafts => self.ed.drafts_panel_ui(ui),
             Tab::Bytecode => self.ed.bytecode_panel_ui(ui),
+            Tab::Docs => self.ed.docs.ui(ui),
             Tab::AvatarSettings => self.ed.character_settings_ui(ui),
             Tab::TerrainEditor => self.ed.terrain_editor_ui(ui),
             Tab::Plugin(n) => self.ed.plugin_widget_ui(ui, *n),
@@ -5826,6 +5832,7 @@ impl RengeApp {
             (Tab::Output, "Output"),
             (Tab::Drafts, "Drafts"),
             (Tab::Bytecode, "Bytecode"),
+            (Tab::Docs, "Docs"),
             (Tab::AvatarSettings, "Character Settings"),
             (Tab::TerrainEditor, "Terrain Editor"),
             (Tab::Toolbox, "Toolbox"),
