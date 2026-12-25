@@ -1,0 +1,63 @@
+id = "renge.gruvbox-light"
+name = "Gruvbox Light"
+appearance = "light"
+
+[tokens]
+plain = "#373432"
+keyword = { color = "#9d0006", bold = true }
+bool_nil = { color = "#8f3f71", bold = true }
+type_keyword = { color = "#9d0006", bold = true }
+function_call = "#79740e"
+method_call = "#79740e"
+property = "#076678"
+self_var = { color = "#076678", italic = true }
+string = "#79740e"
+string_escape = "#af3a03"
+number = "#8f3f71"
+comment = { color = "#928374", italic = true }
+operator = "#427b58"
+bracket = "#7c6f64"
+type_annotation = "#ae7113"
+global = "#af3a03"
+
+[chrome]
+background = "#fbf1c7"
+gutter_bg = "#f2e5bc"
+gutter_fg = "#928374"
+gutter_active_fg = "#373432"
+active_line_bg = "#ebdbb266"
+indent_guide = "#d5c4a188"
+indent_guide_active = "#af3a0388"
+bracket_match_bg = "#0766783d"
+search_match_bg = "#427b5838"
+search_active_bg = "#af3a0366"
+diag_error_bg = "#9d000628"
+diag_warn_bg = "#a76d1224"
+diff_added = "#79740e"
+diff_modified = "#076678"
+diff_removed = "#9d0006"
+overview_thumb = "#665c5464"
+overview_caret = "#af3a03d8"
+
+[autocomplete]
+menu_bg = "#f2e5bc"
+selected_bg = "#d5c4a1"
+primary_text = "#373432"
+secondary_text = "#665c54"
+selected_text = "#101010"
+kind_keyword = "#9d0006"
+kind_local = "#373432"
+kind_function = "#79740e"
+kind_method = "#79740e"
+kind_property = "#076678"
+kind_event = "#af3a03"
+kind_service = "#427b58"
+kind_class = "#ae7113"
+kind_enum = "#79740e"
+kind_enum_item = "#427b58"
+kind_instance = "#076678"
+kind_global = "#9d0006"
+kind_field = "#076678"
+kind_type = "#ae7113"
+kind_plugin = "#8f3f71"
+kind_snippet = "#79740e"

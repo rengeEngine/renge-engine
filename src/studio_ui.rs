@@ -1,0 +1,799 @@
+//! Studio's window chrome, matched to an offline Studio (references in
+//! checks/ui/studio): the menu bar (File, Edit, View, Plugins, Test, Window,
+//! Help with Studio's items, order and shortcuts), the top row (run type,
+//! Play / Pause / Stop on the left, the ribbon tabs in the middle, the
+//! account at the right) and the ribbon tabs (Home, Model, Avatar, UI,
+//! Script, Plugins). What renge can't do yet is shown disabled, never
+//! left out or faked. Names and icons are renge's own (Tabler, crates/renge-engine/src/ti.rs).
+//!
+//! This file: the state and the menus' contents; studio_actions.rs: what
+//! each item does; studio_ribbon.rs: the top row and the ribbon.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use egui::KeyboardShortcut;
+
+use crate::app::Tab;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RibbonTab {
+    Home,
+    Model,
+    Avatar,
+    Ui,
+    Script,
+    Plugins,
+}
+
+impl RibbonTab {
+    pub const ALL: [RibbonTab; 6] = [
+        RibbonTab::Home,
+        RibbonTab::Model,
+        RibbonTab::Avatar,
+        RibbonTab::Ui,
+        RibbonTab::Script,
+        RibbonTab::Plugins,
+    ];
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonTab::Home => "Home",
+            RibbonTab::Model => "Model",
+            RibbonTab::Avatar => "Avatar",
+            RibbonTab::Ui => "UI",
+            RibbonTab::Script => "Script",
+            RibbonTab::Plugins => "Plugins",
+        }
+    }
+}
+
+/// Studio's test drop-down: what the Play button starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunType {
+    Test,
+    TestHere,
+    Run,
+    ServerClients,
+}
+
+impl RunType {
+    pub const ALL: [RunType; 4] = [RunType::Test, RunType::TestHere, RunType::Run, RunType::ServerClients];
+    pub fn label(self) -> &'static str {
+        match self {
+            RunType::Test => "Test",
+            RunType::TestHere => "Test Here",
+            RunType::Run => "Run",
+            RunType::ServerClients => "Server & Clients",
+        }
+    }
+    pub fn available(self) -> bool {
+        true
+    }
+}
+
+/// The Insert Object popup (Explorer row "+", Window > Insert Object).
+pub struct InsertPopup {
+    pub parent: rbx_dom_weak::types::Ref,
+    pub at: egui::Pos2,
+    pub query: String,
+    pub opened_frame: u64,
+}
+
+/// Default presentation for newly opened Client tabs/windows in "Server & Clients" mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum PlayClientOpenMode {
+    /// Separate popped-out OS window per Client (falls back to `Docked` on
+    /// platforms where secondary OS windows aren't supported).
+    #[default]
+    OsWindow,
+    /// Docked as a center tab alongside the Server Viewport.
+    Docked,
+    /// Floating in-app dock window (`egui_dock`) inside the main Studio window.
+    InAppFloating,
+}
+
+impl PlayClientOpenMode {
+    pub const ALL: [PlayClientOpenMode; 3] = [
+        PlayClientOpenMode::OsWindow,
+        PlayClientOpenMode::Docked,
+        PlayClientOpenMode::InAppFloating,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlayClientOpenMode::OsWindow => "OS Window",
+            PlayClientOpenMode::Docked => "Docked",
+            PlayClientOpenMode::InAppFloating => "In-App Floating",
+        }
+    }
+
+    pub fn os_window_supported() -> bool {
+        {
+            true
+        }
+    }
+
+    pub fn effective(self, embedded_backend: bool) -> Self {
+        if std::env::var_os("RENGE_IN_APP_CLIENTS").is_some() {
+            return PlayClientOpenMode::Docked;
+        }
+        if self == PlayClientOpenMode::OsWindow
+            && (!Self::os_window_supported() || embedded_backend)
+        {
+            PlayClientOpenMode::Docked
+        } else {
+            self
+        }
+    }
+}
+
+pub struct UiState {
+    pub(crate) space: crate::compact_layout::State,
+    pub tab: RibbonTab,
+    pub run_type: RunType,
+    /// Number of clients to spawn when `run_type == RunType::ServerClients` (`0..=8`, default `2`).
+    pub server_client_count: u8,
+    /// Where new Client views open by default (`OsWindow`, `Docked`, `InAppFloating`).
+    pub play_client_open_mode: PlayClientOpenMode,
+    /// Whether Server & Client views default to Full Quality (HQ) on start/join.
+    pub play_clients_default_hq: bool,
+    /// Pending client disconnect triggered from a `Tab::PlayClient` context menu.
+    pub play_client_disconnect_req: Option<u64>,
+    /// Current frame dt for `Tab::PlayClient` viewport rendering inside `Viewer::ui`.
+    pub play_client_frame_dt: f32,
+    /// Per-frame focus bookkeeping across docked/floating/popped `Tab::PlayClient` tabs.
+    pub play_client_popped_focused: Option<usize>,
+    pub play_client_main_drawn: Vec<usize>,
+    pub play_client_main_clicked: Option<usize>,
+    pub play_server_drawn: bool,
+    pub play_server_clicked: bool,
+    /// Dock panels to open / close at the end of the frame (None = toggle).
+    pub panel_requests: Vec<(Tab, Option<bool>)>,
+    /// Panels open in the dock last frame (their menu checkmarks).
+    pub panels_open: HashSet<&'static str>,
+    /// Pop out / dock back / move between panel windows, done at the end
+    /// of the frame (src/panels.rs).
+    pub dock_moves: Vec<crate::panels::DockMove>,
+    /// Main-window tabs in a floating window inside it (their pop-out
+    /// button docks them back).
+    pub floating_tabs: Vec<Tab>,
+    /// The panel windows last frame: key and tabs (menus and the self-test).
+    pub popped: Vec<(String, Vec<Tab>)>,
+    /// The tabs in the 3D view's tab group last frame.
+    pub viewport_group: Vec<Tab>,
+    /// Another tab (a script) was in front of the 3D view last frame.
+    pub viewport_hidden: bool,
+    /// The Client inspected in Explorer was pinned from its tab's context
+    /// menu, so clicking the Server Viewport leaves it inspected until an
+    /// explicit client/server switch or that client closes.
+    pub play_inspect_pinned: bool,
+    /// How the panel windows were shown last frame (`Immediate`: real OS
+    /// windows; `EmbeddedWindow`: the backend can't, so inside the main one).
+    pub popped_class: Option<egui::ViewportClass>,
+    pub zoom: f32,
+    /// The saved UI scale.
+    pub desktop_zoom: f32,
+    pub show_gui: bool,
+    pub show_core_gui: bool,
+    /// The saved Core UI choice while `--show-core-ui` / `--no-core-ui`
+    /// overrides it for this run, so the override isn't written back to the
+    /// layout. A toggle in the session drops it.
+    pub show_core_gui_saved: Option<bool>,
+    pub show_view_selector: bool,
+    pub show_status_bar: bool,
+    /// Every tool, under the slim top bar (src/editor_layout.rs).
+    pub shelf_open: bool,
+    /// The panels of the editor layouts not on screen.
+    pub layout_docks: std::collections::HashMap<String, egui_dock::DockState<crate::layout_store::SavedTab>>,
+    /// Set by UI toggles persisted in `layout_store` to flush immediately.
+    pub layout_dirty: bool,
+    pub grid_size: f32,
+    pub about: bool,
+    /// Help > Send Debug Report… modal & Desktop crash notice (src/debug_report.rs).
+    pub debug_report: crate::debug_report::DebugReportDialog,
+    /// Set by Help > "Check for Updates" to trigger `Updater::check_now`.
+    pub check_updates_requested: bool,
+    /// First-run / quick Setup Screen (theme, layout, performance).
+    pub setup_open: bool,
+    pub beta_features: Option<crate::beta_features::Dialog>,
+    /// File > Studio Settings (src/studio_settings.rs).
+    pub studio_settings: crate::studio_settings::Dialog,
+    /// File > Import Studio Settings… (src/studio_import.rs).
+    pub studio_import: crate::studio_import::ImportDialog,
+    /// Imported Studio custom tool tabs shown after the built-in ribbon tabs.
+    pub custom_tabs: Vec<crate::studio_import::CustomRibbonTab>,
+    /// Index into `custom_tabs` when an imported custom tool tab is currently active.
+    pub active_custom_tab: Option<usize>,
+    /// File > Customize Shortcuts (src/shortcuts.rs).
+    pub shortcuts: crate::shortcuts::ShortcutBindings,
+    /// File > Manage Addons… (src/addons/ui.rs).
+    pub manage_addons: crate::addons::ui::ManageAddonsDialog,
+    /// View > Color Scheme… (src/color_schemes.rs).
+    pub color_scheme_open: bool,
+    /// View > Customize Theme… (src/addons/theme_customizer.rs).
+    pub theme_customizer: crate::addons::theme_customizer::ThemeCustomizerDialog,
+    /// Programmable Luau addon runtime host (src/addons/host.rs).
+    pub addon_host: crate::addons::host::AddonHost,
+    /// Help > Search Commands… modal (src/addons/palette.rs).
+    pub command_palette: crate::addons::palette::CommandPalette,
+    /// Open dockable addon panel IDs last frame (`Window > Addon Panels` checkmarks).
+    pub open_addon_panels: HashSet<String>,
+    pub insert_popup: Option<InsertPopup>,
+    /// Explicit screen position & last rendered rect for the 3D viewport right-click menu.
+    pub viewport_menu_pos: Option<egui::Pos2>,
+    pub viewport_menu_rect: Option<egui::Rect>,
+    pub recent: Vec<PathBuf>,
+}
+
+pub fn default_ui_zoom_for_sw_dp(sw_dp: f32) -> f32 {
+    if sw_dp > 0.0 && sw_dp < 360.0 {
+        0.8
+    } else if sw_dp > 0.0 && sw_dp < 420.0 {
+        0.85
+    } else {
+        1.0
+    }
+}
+
+fn default_ui_zoom() -> f32 {
+    1.0
+}
+
+impl Default for UiState {
+    fn default() -> Self {
+        UiState {
+            space: Default::default(),
+            tab: RibbonTab::Home,
+            run_type: RunType::Test,
+            server_client_count: 2,
+            play_client_open_mode: PlayClientOpenMode::OsWindow,
+            play_clients_default_hq: false,
+            play_client_disconnect_req: None,
+            play_client_frame_dt: 1.0 / 60.0,
+            play_client_popped_focused: None,
+            play_client_main_drawn: Vec::new(),
+            play_client_main_clicked: None,
+            play_server_drawn: false,
+            play_server_clicked: false,
+            panel_requests: Vec::new(),
+            panels_open: HashSet::new(),
+            dock_moves: Vec::new(),
+            floating_tabs: Vec::new(),
+            popped: Vec::new(),
+            viewport_group: Vec::new(),
+            viewport_hidden: false,
+            play_inspect_pinned: false,
+            popped_class: None,
+            zoom: default_ui_zoom(),
+            desktop_zoom: default_ui_zoom(),
+            show_gui: true,
+            show_core_gui: true,
+            show_core_gui_saved: None,
+            show_view_selector: true,
+            show_status_bar: true,
+            shelf_open: false,
+            layout_docks: Default::default(),
+            layout_dirty: false,
+            grid_size: renge_core::mech::GRID_SPACING,
+            about: false,
+            debug_report: Default::default(),
+            check_updates_requested: false,
+            setup_open: false,
+            beta_features: None,
+            studio_settings: Default::default(),
+            studio_import: Default::default(),
+            custom_tabs: Vec::new(),
+            active_custom_tab: None,
+            shortcuts: Default::default(),
+            manage_addons: Default::default(),
+            color_scheme_open: false,
+            theme_customizer: Default::default(),
+            addon_host: Default::default(),
+            command_palette: Default::default(),
+            open_addon_panels: HashSet::new(),
+            insert_popup: None,
+            viewport_menu_pos: None,
+            viewport_menu_rect: None,
+            recent: load_recent(),
+        }
+    }
+}
+
+impl UiState {
+    /// Notes a changed `zoom`, so the layout is saved with it.
+    pub fn sync_zoom(&mut self) {
+        let clamped = self.zoom.clamp(0.5, 3.0);
+        if (self.desktop_zoom - clamped).abs() > 1e-4 {
+            self.desktop_zoom = clamped;
+            self.layout_dirty = true;
+        }
+    }
+}
+
+/// Maximum local files/folders kept in `recent.txt` for File > Recent and the
+/// Start Page's Recent Files section (enough to fill two wide rows + Show more).
+pub const MAX_RECENT_FILES: usize = 100;
+
+fn recent_file() -> PathBuf {
+    let base = renge_core::paths::config();
+    base.join("renge").join("recent.txt")
+}
+
+fn parse_recent_lines(text: &str) -> Vec<PathBuf> {
+    text.lines()
+        .filter(|l| !l.is_empty())
+        .map(PathBuf::from)
+        .take(MAX_RECENT_FILES)
+        .collect()
+}
+
+fn load_recent() -> Vec<PathBuf> {
+    parse_recent_lines(&std::fs::read_to_string(recent_file()).unwrap_or_default())
+}
+
+fn insert_recent(recent: &mut Vec<PathBuf>, p: PathBuf) -> Option<PathBuf> {
+    recent.retain(|r| *r != p);
+    recent.insert(0, p);
+    (recent.len() > MAX_RECENT_FILES).then(|| recent.remove(MAX_RECENT_FILES))
+}
+
+/// Remembers an opened file or folder for File > Recent and the Start Page's
+/// Recent Files section (newest first).
+/// Test runs (RENGE_NO_RECENT; the harness sets it) don't.
+/// Returns the displaced entry so its cached preview can be discarded.
+pub fn remember_recent(ui: &mut UiState, p: &std::path::Path) -> Option<PathBuf> {
+    if std::env::var_os("RENGE_NO_RECENT").is_some() {
+        return None;
+    }
+    let evicted = insert_recent(&mut ui.recent, p.to_path_buf());
+    save_recent(ui);
+    evicted
+}
+
+/// Writes File > Recent (the Start Page's Remove from Recent too).
+pub fn save_recent(ui: &UiState) {
+    if std::env::var_os("RENGE_NO_RECENT").is_some() {
+        return;
+    }
+    let f = recent_file();
+    if let Some(d) = f.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    let text: String = ui.recent.iter().map(|p| format!("{}\n", p.display())).collect();
+    let _ = std::fs::write(f, text);
+}
+
+/// A menu entry: (label, shortcut, action), a separator, or a submenu.
+pub enum M {
+    I(&'static str, &'static str, &'static str),
+    S,
+    Sub(&'static str, &'static [M]),
+}
+use M::{Sub, I, S};
+
+pub const FILE: &[M] = &[
+    I("New", "Ctrl+N", "new"),
+    I("Open…", "Ctrl+O", "open"),
+    I("Open Folder…", "", "open_folder"),
+    Sub("Recent", &[]),
+    I("Close Place", "Ctrl+F4", "close_place"),
+    S,
+    I("Save", "Ctrl+S", "save"),
+    I("Save As…", "Ctrl+Shift+S", "save_as"),
+    I("Save as Project Folder…", "", "export_project"),
+    I("Open Auto Saves", "", "auto_saves"),
+    S,
+    Sub("Import", &[
+        I("3D File (.fbx, .gltf, .obj)…", "Ctrl+M", "import_3d"),
+        I("Model File…", "", "import_model"),
+        I("Animation…", "", "import_animation"),
+        I("New Material from Pictures…", "", "new_material"),
+    ]),
+    Sub("Export Selection", &[
+        I("As .obj", "", "export_obj"),
+        I("As glTF", "", "export_gltf"),
+        I("Model and Assets (.zip)…", "", "export_bundle"),
+    ]),
+    I("Export Game…", "", "export_game"),
+    S,
+    I("Game Settings", "", "experience_settings"),
+    I("Character Settings", "", "avatar_settings"),
+    I("Project Settings…", "", "project_settings"),
+    S,
+    I("Editor Settings", "", "studio_settings"),
+    I("Customize Shortcuts", "", "customize_shortcuts"),
+    I("Manage Addons…", "", "manage_addons"),
+    I("Beta Features", "", "beta_features"),
+    S,
+    I("Restart Renge Engine", "", "restart"),
+    I("Exit", "", "exit"),
+];
+
+/// The `script.` items act on the script being edited (src/script_editor.rs).
+pub const EDIT: &[M] = &[
+    I("Undo", "Ctrl+Z", "undo"),
+    I("Redo", "Ctrl+Y", "redo"),
+    S,
+    I("Cut", "Ctrl+X", "cut"),
+    I("Copy", "Ctrl+C", "copy"),
+    I("Paste", "Ctrl+V", "paste"),
+    I("Paste Into", "Ctrl+Shift+V", "paste_into"),
+    I("Paste at Original Location", "", "paste_original"),
+    I("Paste into at Original Location", "", "paste_into_original"),
+    I("Duplicate", "Ctrl+D", "duplicate"),
+    I("Delete", "Del", "delete"),
+    I("Select All", "Ctrl+A", "select_all"),
+    S,
+    Sub("Group", &[I("Group as Model", "Ctrl+G", "group"), I("Group as Folder", "Ctrl+Alt+G", "group_folder")]),
+    I("Ungroup", "Ctrl+U", "ungroup"),
+    I("Anchor Selection", "Alt+A", "anchor"),
+    Sub("Lock", &[I("Lock Tool", "Alt+L", "lock_tool"), I("Lock Selection", "", "lock")]),
+    I("Unlock All", "", "unlock_all"),
+    S,
+    Sub("Script", &[
+        I("Find", "Ctrl+F", "script.find"),
+        I("Replace", "Ctrl+H", "script.replace"),
+        I("Go to Line…", "Ctrl+G", "script.goto_line"),
+        S,
+        I("Toggle Comment", "Ctrl+/", "script.toggle_comment"),
+        I("Unindent", "Shift+Tab", "script.outdent"),
+        I("Format Document", "", "script.format_document"),
+    ]),
+];
+
+pub const VIEW: &[M] = &[
+    I("Color Scheme…", "", "color_scheme"),
+    I("Customize Theme…", "", "customize_theme"),
+    Sub("Editor Layout", &[I("Floating Tools", "", "layout_floating"), I("Side Strip", "", "layout_strip")]),
+    I("Toolbar Size…", "", "desktop_layout"),
+    I("Show All Tools", "", "all_tools"),
+    I("Collapse Ribbon", "", "collapse_ribbon"),
+    S,
+    I("Zoom In", "Ctrl+=", "zoom_in"),
+    I("Zoom Out", "Ctrl+-", "zoom_out"),
+    I("Reset Zoom", "Ctrl+0", "zoom_reset"),
+    I("Viewport Fullscreen", "F11", "full_screen"),
+    S,
+    I("Show Status Bar", "", "show_status_bar"),
+    I("Show View Selector", "", "view_selector"),
+    Sub("Show Grid", &[
+        I("Show Grid", "Alt+G", "show_grid"),
+        I("2 Studs", "", "grid_2"),
+        I("4 Studs", "", "grid_4"),
+        I("16 Studs", "", "grid_16"),
+    ]),
+    I("Show Wireframe Rendering", "", "wireframe"),
+    I("Show UI", "", "show_ui"),
+    I("Show Core UI", "", "show_core_ui"),
+    I("Show Wind Direction", "", "wind_direction"),
+    I("Show Light Guides", "", "show_light_guides"),
+    S,
+    I("Show Welds", "Alt+W", "show_welds"),
+    I("Show Constraint Details", "Alt+D", "constraint_details"),
+    I("Draw On Top", "", "draw_constraints_on_top"),
+    I("Show Part Comments", "", "show_part_comments"),
+    I("Toggle Comment Cursor", "C", "toggle_comment_cursor"),
+    S,
+    I("Screenshot", "", "screenshot"),
+    I("Mute", "", "mute"),
+];
+
+pub const PLUGINS: &[M] = &[
+    I("Manage Plugins", "", "manage_plugins"),
+    I("Plugins Folder", "", "plugins_folder"),
+    S,
+    I("Save as Local Plugin", "", "save_local_plugin"),
+];
+
+pub const TEST: &[M] = &[
+    I("Test", "F5", "test"),
+    I("Test Here", "", "test_here"),
+    I("Run", "F8", "run"),
+    I("Server and Clients", "F7", "server_clients"),
+    I("Team Test", "", "team_test"),
+    I("Stop", "Shift+F5", "stop"),
+    S,
+    I("Toggle Client/Server View", "", "toggle_client_server"),
+    I("Show Client Viewport", "", "client_viewport"),
+    I("Show / Hide Server Viewport", "", "server_viewport"),
+    I("Add Clients", "", "add_clients"),
+    I("Exit Client", "", "exit_client"),
+    I("End Session", "", "end_session"),
+    S,
+    I("Device Simulator", "", "device_simulator"),
+    I("Controller Emulator", "", "controller_emulator"),
+    I("Player Emulator", "", "player_emulator"),
+    I("Event Emulator", "", "event_emulator"),
+    I("Force Visualization", "", "force_visualization"),
+];
+
+pub const WINDOW: &[M] = &[
+    I("Scene", "Alt+X", "panel_explorer"),
+    I("Inspector", "", "panel_properties"),
+    I("Output", "", "panel_output"),
+    I("Assets", "", "asset_manager"),
+    I("Insert Object", "", "insert_object"),
+    I("MicroProfiler", "Ctrl+F6", "microprofiler"),
+    S,
+    I("AI Assistant", "Ctrl+J", "panel_assistant"),
+    I("AI Tools Server (MCP)…", "", "mcp_server"),
+    I("File Sync", "", "file_sync"),
+    S,
+    Sub("3D", &[
+        I("Align", "", "align"),
+        I("Collision Groups", "", "collision_groups"),
+        I("Material", "", "material_manager"),
+        I("New Material from Pictures…", "", "new_material"),
+        I("Terrain", "", "terrain_editor"),
+    ]),
+    Sub("Avatar", &[I("Clip Editor+", "", "bee_animate"), I("Legacy Clip Editor", "", "clip_editor")]),
+    Sub("Audio", &[I("View Sounds", "", "audio_discovery")]),
+    Sub("UI & 2D", &[
+        I("Style Editor", "", "style_editor"),
+        I("9-Slice Editor", "", "nine_slice_editor"),
+        I("Path2D Editor", "", "path_editor"),
+        I("Texture Viewer", "", "texture_viewer"),
+    ]),
+    Sub("Localization", &[I("Localization Tools", "", "localization_tools")]),
+    Sub("Script", &[
+        I("Bytecode", "", "panel_bytecode"),
+        I("Command Bar", "", "command_bar"),
+        I("Find in Place", "", "find_in_place"),
+        I("Object Browser", "", "object_browser"),
+        I("Tag Editor", "", "tag_editor"),
+    ]),
+    S,
+    I("Dock All Windows", "", "dock_all"),
+    I("Reset Layout", "", "reset_layout"),
+];
+
+/// Multiplayer (src/steam_ui.rs).
+pub const STEAM: &[M] = &[
+    I("Host Play…", "", "steam_host_play"),
+    I("Edit Together…", "", "steam_edit_together"),
+    I("Team Test", "", "team_test"),
+    S,
+    I("Join a Friend…", "", "steam_join"),
+];
+
+pub const HELP: &[M] = &[
+    I("Search Commands…", "F1", "command_palette"),
+    I("Luau Documentation", "", "documentation"),
+    I("Setup Wizard…", "", "setup_screen"),
+    S,
+    I("Debug Logging", "", "debug_logging"),
+    I("Open Logs Folder", "", "logs_folder"),
+    S,
+    I("About Renge Engine", "", "about"),
+];
+
+pub const MENUS: &[(&str, &[M])] = &[
+    ("File", FILE),
+    ("Edit", EDIT),
+    ("View", VIEW),
+    ("Plugins", PLUGINS),
+    ("Test", TEST),
+    ("Steam", STEAM),
+    ("Window", WINDOW),
+    ("Help", HELP),
+];
+
+/// A shortcut as this system writes it. The tables use Studio's Windows
+/// names, and "Ctrl" is the command key (egui's COMMAND): on macOS
+/// "Ctrl+Shift+S" shows as "⇧⌘S" and "Alt+P" as "Option+P", in Apple modifier
+/// order, like Studio for Mac; elsewhere unchanged.
+pub fn shortcut_label(s: &str) -> std::borrow::Cow<'_, str> {
+    if !cfg!(target_os = "macos") || s.is_empty() {
+        return s.into();
+    }
+    mac_shortcut_label(s).into()
+}
+
+fn mac_shortcut_label(s: &str) -> String {
+    let parts: Vec<&str> = s.split('+').collect();
+    let (key, mods) = (parts[parts.len() - 1], &parts[..parts.len() - 1]);
+    let mut out = String::new();
+    for (name, sym) in [("Alt", "Option+"), ("Shift", "⇧"), ("Ctrl", "⌘")] {
+        if mods.contains(&name) {
+            out.push_str(sym);
+        }
+    }
+    out.push_str(match key {
+        "Del" => "Delete",
+        k => k,
+    });
+    out
+}
+
+/// Shortcut text ("Ctrl+Shift+V", "Alt+P", "F5", "Del") → egui shortcut.
+pub fn parse_shortcut(s: &str) -> Option<KeyboardShortcut> {
+    crate::shortcuts::parse_shortcut(s)
+}
+
+/// Every (shortcut, action) in the menus, most modifiers first (so
+/// Ctrl+Shift+V is taken before Ctrl+V). The menus are a static table, so
+/// this is worked out once (it was parsed every frame).
+pub fn menu_shortcuts() -> &'static [(KeyboardShortcut, &'static str)] {
+    static ALL: std::sync::OnceLock<Vec<(KeyboardShortcut, &'static str)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(build_menu_shortcuts)
+}
+
+fn build_menu_shortcuts() -> Vec<(KeyboardShortcut, &'static str)> {
+    fn walk(items: &'static [M], out: &mut Vec<(KeyboardShortcut, &'static str)>) {
+        for m in items {
+            match m {
+                I(_, sc, a) => {
+                    if let Some(k) = parse_shortcut(sc) {
+                        out.push((k, a));
+                    }
+                }
+                Sub(_, items) => walk(items, out),
+                S => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (_, items) in MENUS {
+        walk(items, &mut out);
+    }
+    // An action listed in two menus (MicroProfiler: View and Window) binds once.
+    let mut seen = Vec::new();
+    out.retain(|(k, a)| {
+        let dup = seen.contains(&(*k, *a));
+        seen.push((*k, *a));
+        !dup
+    });
+    out.sort_by_key(|(k, _)| {
+        std::cmp::Reverse(k.modifiers.command as u8 + k.modifiers.shift as u8 + k.modifiers.alt as u8)
+    });
+    out
+}
+
+pub fn menu_rect_key(title: &str) -> &'static str {
+    match title {
+        "File" => "menu.File",
+        "Edit" => "menu.Edit",
+        "View" => "menu.View",
+        "Plugins" => "menu.Plugins",
+        "Test" => "menu.Test",
+        "Steam" => "menu.Steam",
+        "Window" => "menu.Window",
+        _ => "menu.Help",
+    }
+}
+
+pub fn tab_rect_key(t: RibbonTab) -> &'static str {
+    match t {
+        RibbonTab::Home => "tab.Home",
+        RibbonTab::Model => "tab.Model",
+        RibbonTab::Avatar => "tab.Avatar",
+        RibbonTab::Ui => "tab.UI",
+        RibbonTab::Script => "tab.Script",
+        RibbonTab::Plugins => "tab.Plugins",
+    }
+}
+
+pub fn run_type_key(t: RunType) -> &'static str {
+    match t {
+        RunType::Test => "runtype.Test",
+        RunType::TestHere => "runtype.TestHere",
+        RunType::Run => "runtype.Run",
+        RunType::ServerClients => "runtype.ServerClients",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The standalone app offers nothing that needs Classic's servers.
+    #[test]
+    fn menus_have_no_cloud_actions() {
+        fn walk(items: &[super::M]) {
+            for m in items {
+                match m {
+                    super::M::I(label, _, action) => {
+                        assert!(!renge_account::standalone::is_cloud_action(action), "{label} ({action})");
+                    }
+                    super::M::S => {}
+                    super::M::Sub(_, items) => walk(items),
+                }
+            }
+        }
+        for (_, items) in super::MENUS {
+            walk(items);
+        }
+    }
+
+    /// Nothing in the menus is a command that can never run: each is one that
+    /// `action_state` knows.
+    #[test]
+    fn menus_have_no_dead_commands() {
+        fn walk(items: &[M], known: &str, dead: &mut Vec<String>) {
+            for m in items {
+                match m {
+                    I(label, _, action) => {
+                        let known = action.starts_with("script.") || known.contains(&format!("\"{action}\""));
+                        if !known {
+                            dead.push(format!("{label} ({action})"));
+                        }
+                    }
+                    S => {}
+                    Sub(_, items) => walk(items, known, dead),
+                }
+            }
+        }
+        let source = include_str!("studio_actions.rs");
+        let start = source.find("fn action_state(").unwrap();
+        let states = &source[start..start + source[start..].find("pub fn all_parts").unwrap()];
+        let mut dead = Vec::new();
+        for (_, items) in MENUS {
+            walk(items, states, &mut dead);
+        }
+        assert!(dead.is_empty(), "{dead:?}");
+    }
+
+    #[test]
+    fn mac_shortcut_labels() {
+        assert_eq!(mac_shortcut_label("Ctrl+Shift+S"), "⇧⌘S");
+        assert_eq!(mac_shortcut_label("Ctrl+Alt+F6"), "Option+⌘F6");
+        assert_eq!(mac_shortcut_label("Alt+P"), "Option+P");
+        assert_eq!(mac_shortcut_label("F5"), "F5");
+        assert_eq!(mac_shortcut_label("Del"), "Delete");
+    }
+
+    /// Every menu shortcut parses.
+    #[test]
+    fn shortcuts_parse() {
+        fn walk(items: &[M], bad: &mut Vec<String>) {
+            for m in items {
+                match m {
+                    I(l, sc, _) if !sc.is_empty() && parse_shortcut(sc).is_none() => bad.push(format!("{l}: {sc}")),
+                    Sub(_, s) => walk(s, bad),
+                    _ => {}
+                }
+            }
+        }
+        let mut bad = Vec::new();
+        for (_, items) in MENUS {
+            walk(items, &mut bad);
+        }
+        assert!(bad.is_empty(), "unparsed shortcuts: {bad:?}");
+    }
+
+    #[test]
+    fn compact_phone_default_ui_zoom() {
+        assert_eq!(default_ui_zoom_for_sw_dp(0.0), 1.0);
+        assert_eq!(default_ui_zoom_for_sw_dp(320.0), 0.8);
+        assert_eq!(default_ui_zoom_for_sw_dp(360.0), 0.85);
+        assert_eq!(default_ui_zoom_for_sw_dp(412.0), 0.85);
+        assert_eq!(default_ui_zoom_for_sw_dp(420.0), 1.0);
+        assert_eq!(default_ui_zoom_for_sw_dp(600.0), 1.0);
+    }
+
+    #[test]
+    fn recent_files_keep_more_than_ten_up_to_cap() {
+        let mut recent = Vec::new();
+        for i in 0..MAX_RECENT_FILES {
+            assert_eq!(insert_recent(&mut recent, PathBuf::from(format!("/tmp/place_{i}.renge"))), None);
+        }
+        assert_eq!(recent.len(), MAX_RECENT_FILES);
+        assert!(MAX_RECENT_FILES > 25);
+        // Re-opening an existing file moves it to the front without eviction.
+        assert_eq!(insert_recent(&mut recent, PathBuf::from("/tmp/place_5.renge")), None);
+        assert_eq!(recent[0], PathBuf::from("/tmp/place_5.renge"));
+        assert_eq!(recent.len(), MAX_RECENT_FILES);
+        // One more distinct file evicts the oldest entry (place_0.renge).
+        assert_eq!(
+            insert_recent(&mut recent, PathBuf::from("/tmp/place_extra.renge")),
+            Some(PathBuf::from("/tmp/place_0.renge"))
+        );
+        assert_eq!(recent.len(), MAX_RECENT_FILES);
+
+        let lines: String = (0..(MAX_RECENT_FILES + 5))
+            .map(|i| format!("/tmp/file_{i}.renge\n"))
+            .collect();
+        let parsed = parse_recent_lines(&lines);
+        assert_eq!(parsed.len(), MAX_RECENT_FILES);
+    }
+}

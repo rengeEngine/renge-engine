@@ -1,0 +1,37 @@
+id = "renge.solarized-light"
+name = "Solarized Light"
+appearance = "light"
+
+[colors]
+bg = "#eee8d5"
+panel = "#fdf6e3"
+panel_alt = "#eee8d5"
+panel_dark = "#f5eeda"
+menu_bar = "#f5eeda"
+active_tab = "#eee8d5"
+divider = "#d9d2bd"
+text = "#324a53"
+text_dim = "#546a70"
+accent = "#268bd2"
+select = "#2aa198"
+select_bg = "#cfe5e4"
+hover_bg = "#e1ddcc"
+hover_3d = "#5fb8b2"
+faint_bg = "#f8f1de"
+info = "#1e6fa8"
+warn = "#9f7900"
+error = "#dc322f"
+success = "#718400"
+selection_text = "#101010"
+device_bar_bg = "#eee8d5"
+device_pill_bg = "#eee8d5"
+device_pill_open_bg = "#ffffff"
+device_chip_bg = "#eee8d5"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

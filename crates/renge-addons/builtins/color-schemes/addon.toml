@@ -1,0 +1,46 @@
+schema = 1
+id = "renge.color-schemes"
+name = "Color Schemes"
+version = "1.0.0"
+author = "Renge"
+description = "Well-known color schemes for the whole editor and its code: Kanagawa, Gruvbox, Tokyo Night, Nord, Dracula, Solarized, Everforest, Catppuccin Latte, GitHub Dark, Ayu Mirage, Monokai and Renge Lotus."
+min_renge = "0.12.0"
+platforms = ["desktop", "web"]
+
+[contributes]
+ui_themes = [
+    "themes/kanagawa-wave-ui.toml",
+    "themes/kanagawa-dragon-ui.toml",
+    "themes/kanagawa-lotus-ui.toml",
+    "themes/gruvbox-dark-ui.toml",
+    "themes/gruvbox-light-ui.toml",
+    "themes/tokyo-night-ui.toml",
+    "themes/nord-ui.toml",
+    "themes/dracula-ui.toml",
+    "themes/solarized-dark-ui.toml",
+    "themes/solarized-light-ui.toml",
+    "themes/everforest-ui.toml",
+    "themes/catppuccin-latte-ui.toml",
+    "themes/github-dark-ui.toml",
+    "themes/ayu-mirage-ui.toml",
+    "themes/monokai-classic-ui.toml",
+    "themes/renge-lotus-ui.toml",
+]
+script_themes = [
+    "themes/kanagawa-wave-script.toml",
+    "themes/kanagawa-dragon-script.toml",
+    "themes/kanagawa-lotus-script.toml",
+    "themes/gruvbox-dark-script.toml",
+    "themes/gruvbox-light-script.toml",
+    "themes/tokyo-night-script.toml",
+    "themes/nord-script.toml",
+    "themes/dracula-script.toml",
+    "themes/solarized-dark-script.toml",
+    "themes/solarized-light-script.toml",
+    "themes/everforest-script.toml",
+    "themes/catppuccin-latte-script.toml",
+    "themes/github-dark-script.toml",
+    "themes/ayu-mirage-script.toml",
+    "themes/monokai-classic-script.toml",
+    "themes/renge-lotus-script.toml",
+]

@@ -1,0 +1,768 @@
+//! Keep plugin work, a running playtest, Team Create and MCP calls going on the
+//! main thread when the window stops receiving redraws (another workspace,
+//! minimized, covered). On macOS, App Nap can still delay event-loop wakeups
+//! while the app is hidden.
+
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::rc::{Rc, Weak};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use eframe::{egui, App, CreationContext, EframeWinitApplication, NativeOptions, UserEvent};
+use winit::application::ApplicationHandler;
+use winit::event::{DeviceEvent, DeviceId, ElementState, StartCause, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::window::WindowId;
+
+use crate::app::RengeApp;
+
+// Both eframe and the deadline callback access the app on the event-loop thread.
+struct SharedApp(Rc<RefCell<RengeApp>>);
+
+impl App for SharedApp {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.0.borrow_mut().raw_input_hook(ctx, raw);
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.0.borrow_mut().logic(ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.0.borrow_mut().ui(ui, frame);
+    }
+
+    fn on_exit(&mut self) {
+        self.0.borrow_mut().on_exit();
+    }
+}
+
+/// The running loop's proxy, for [`wake`].
+static LOOP_PROXY: OnceLock<Mutex<EventLoopProxy<UserEvent>>> = OnceLock::new();
+
+/// Asks for a repaint of `ctx`'s window from any thread, and wakes the event
+/// loop even when egui holds the request back. egui forwards a request to the
+/// loop only when it is sooner than the one already pending, and a window that
+/// gets no redraws (hidden on Wayland) runs no pass to clear the pending one:
+/// every request after the first would leave the loop asleep, so work queued
+/// for the main thread (MCP calls) would wait until the window showed again.
+pub fn wake(ctx: &egui::Context) {
+    ctx.request_repaint();
+    let Some(proxy) = LOOP_PROXY.get() else { return };
+    let root = egui::ViewportId::ROOT;
+    let event = UserEvent::RequestRepaint { viewport_id: root, when: Instant::now(), cumulative_pass_nr: ctx.cumulative_pass_nr_for(root) };
+    if let Ok(proxy) = proxy.lock() {
+        let _ = proxy.send_event(event);
+    }
+}
+
+pub fn run(
+    name: &str,
+    mut options: NativeOptions,
+    create: impl FnOnce(
+        &CreationContext<'_>,
+    ) -> Result<Box<RengeApp>, Box<dyn std::error::Error + Send + Sync>>,
+) -> eframe::Result {
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    if let Some(hook) = options.event_loop_builder.take() {
+        hook(&mut builder);
+    }
+    let event_loop = builder.build()?;
+    let _ = LOOP_PROXY.set(Mutex::new(event_loop.create_proxy()));
+    // Bind our Wayland `wl_data_device` synchronously BEFORE `eframe::create_native`
+    // spawns `smithay-clipboard`, so we are always the primary `wl_data_device`
+    // (`m_vDevices[0]` on Hyprland) for file drag-and-drop.
+    {
+        use eframe::egui_wgpu::wgpu::rwh::{HasDisplayHandle, RawDisplayHandle};
+        if let Ok(dh) = event_loop.display_handle() {
+            if let RawDisplayHandle::Wayland(w) = dh.as_raw() {
+                // SAFETY: winit's event loop display stays alive for the lifetime of the process.
+                unsafe { crate::wayland_dnd::init_wayland_display(w.display.as_ptr()) };
+            }
+        }
+    }
+    // Mailbox doesn't hold frames back to the refresh: pace them ourselves,
+    // except on Wayland where egui-wgpu calls window.pre_present_notify() every
+    // frame and winit holds RedrawRequested until the compositor's
+    // wl_surface.frame callback. A plain timer on top of wl_surface.frame
+    // drifts past vblank and drops frames to half rate; with the compositor's
+    // presentation clock (present_pacing.rs) the loop instead starts one frame
+    // a refresh at a phase locked to its vblanks (`vblank_slot`).
+    let wayland = is_wayland(&event_loop);
+    crate::present_pacing::install();
+    let pace_refresh = !wayland
+        && options.wgpu_options.surface.present_mode == eframe::egui_wgpu::wgpu::PresentMode::Mailbox;
+    let app_handle = RefCell::new(None);
+    let egui_ctx = RefCell::new(None);
+    let initialized = Cell::new(false);
+    let eframe = eframe::create_native(
+        name,
+        options,
+        Box::new(|cc| {
+            let app = create(cc)?;
+            initialized.set(true);
+            *egui_ctx.borrow_mut() = Some(cc.egui_ctx.clone());
+            let app = Rc::new(RefCell::new(*app));
+            *app_handle.borrow_mut() = Some(Rc::downgrade(&app));
+            Ok(Box::new(SharedApp(app)))
+        }),
+        &event_loop,
+    );
+    event_loop.run_app(&mut NativeLoop {
+        eframe,
+        app_handle: &app_handle,
+        egui_ctx: &egui_ctx,
+        initialized: &initialized,
+        root_window: None,
+        wheel_received: None,
+        last_wheel: None,
+        wayland,
+        pace_refresh,
+        refresh_mhz: None,
+        pace_next: None,
+        idle_since: None,
+        redraw_wanted: None,
+        modifiers: ModifiersState::empty(),
+        frame_start: None,
+        redraw_ms: VecDeque::with_capacity(renge_core::mech::PRESENT_CHAIN_SAMPLES),
+        deferred_redraw: None,
+    })?;
+    // create_native logs its initialization error before exiting the loop.
+    // Preserve a failing exit status even though it only exposes winit's result.
+    if !initialized.get() {
+        return Err(eframe::Error::AppCreation(
+            "eframe failed to initialize the editor".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct NativeLoop<'a> {
+    eframe: EframeWinitApplication<'a>,
+    app_handle: &'a RefCell<Option<Weak<RefCell<RengeApp>>>>,
+    /// The editor's egui context (eframe's pass count: which repaint requests it keeps).
+    egui_ctx: &'a RefCell<Option<egui::Context>>,
+    /// True once `eframe` has run `resumed()` and created the app.
+    initialized: &'a Cell<bool>,
+    root_window: Option<WindowId>,
+    wheel_received: Option<Instant>,
+    last_wheel: Option<Instant>,
+    /// True on Wayland, where `wl_surface.frame` already paces redraws to the
+    /// display's refresh rate.
+    wayland: bool,
+    /// Mailbox presentation on platforms without compositor frame callbacks
+    /// (X11, Windows, macOS): Display refresh mode paces redraws to the
+    /// display's refresh rate, as Studio's own frame cap does, so the GPU
+    /// never runs unbounded by default (FIFO did this pacing by blocking the
+    /// main thread). Explicit Unlimited skips this cap.
+    pace_refresh: bool,
+    /// (when read, mHz): the fastest connected display, re-read every 2 s.
+    refresh_mhz: Option<(Instant, u32)>,
+    /// Phase-locked next redraw deadline for software frame pacing (explicit
+    /// 60/30 FPS cap, or Mailbox on non-Wayland platforms).
+    pace_next: Option<Instant>,
+    /// When the loop last went idle (--bench sleep accounting).
+    idle_since: Option<Instant>,
+    /// The earliest root redraw asked of winit and not yet drawn (hidden-window
+    /// detection: app.rs tick_between_frames).
+    redraw_wanted: Option<Instant>,
+    /// Current keyboard modifiers, used to detect raw OS paste shortcuts
+    /// (`Ctrl+V` / `Cmd+V` / `Ctrl+Shift+V`) before `egui-winit` drops them
+    /// when the clipboard holds only custom binary MIME data.
+    modifiers: ModifiersState,
+    /// When the last root redraw began, and how long the recent ones took
+    /// (UI, paint and present): Wayland's vblank-locked frame starts.
+    frame_start: Option<Instant>,
+    redraw_ms: VecDeque<f32>,
+    /// A root redraw that came before its refresh's frame start (input,
+    /// resize): drawn at that start instead.
+    deferred_redraw: Option<WindowId>,
+}
+
+/// How long an asked-for redraw may stay undrawn before the window counts as hidden.
+const HIDDEN_AFTER: Duration = Duration::from_millis(250);
+
+/// When eframe asks winit for the redraw a repaint request schedules: at
+/// `when`, or at once for a time already past. None when eframe drops the
+/// request as outdated (a later pass has been drawn since `request_pass`).
+/// A request sent as a pass began (egui's outstanding repaint) carries that
+/// pass's start, before its `ui` ran, yet asks for the frame after it: the
+/// time it reaches the loop, after that pass, is when the redraw is asked.
+fn redraw_asked(when: Instant, now: Instant, request_pass: u64, current_pass: Option<u64>) -> Option<Instant> {
+    let current = current_pass.unwrap_or(request_pass);
+    (current == request_pass || current == request_pass + 1).then(|| when.max(now))
+}
+
+/// The earliest redraw asked for and not drawn since (`last_ui_frame`).
+fn earliest_unserved(wanted: Option<Instant>, asked: Instant, last_ui_frame: Option<Instant>) -> Instant {
+    match wanted {
+        Some(w) if last_ui_frame.is_none_or(|l| l < w) => w.min(asked),
+        _ => asked,
+    }
+}
+
+/// A redraw asked for that hasn't come within [`HIDDEN_AFTER`]: the compositor
+/// stopped drawing the window (Wayland sends hidden surfaces no frame callbacks).
+fn stalled(wanted: Option<Instant>, last_ui_frame: Option<Instant>, now: Instant) -> bool {
+    wanted.is_some_and(|w| now >= w + HIDDEN_AFTER && last_ui_frame.is_none_or(|l| l < w))
+}
+
+impl ApplicationHandler<UserEvent> for NativeLoop<'_> {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.pace_next = None;
+        self.refresh_mhz = None;
+        self.idle_since = None;
+        self.redraw_wanted = None;
+        self.frame_start = None;
+        self.deferred_redraw = None;
+        self.eframe.resumed(event_loop);
+        if let Some(app) = self.app_handle.borrow().as_ref().and_then(Weak::upgrade) {
+            if let Ok(mut app) = app.try_borrow_mut() {
+                app.on_resumed();
+            }
+        }
+    }
+
+    fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+        self.eframe.exiting(event_loop);
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
+        // --bench: how long the loop slept, and how much of that was a
+        // deadline it set itself (the frame limit) rather than events.
+        if let Some(at) = self.idle_since.take() {
+            let ms = at.elapsed().as_secs_f64() * 1000.0;
+            renge_core::bench::add(
+                if matches!(cause, StartCause::ResumeTimeReached { .. }) { "loop_sleep_deadline" } else { "loop_sleep_events" },
+                ms,
+                1,
+            );
+        }
+        self.eframe.new_events(event_loop, cause);
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        match &event {
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::Focused(true) => crate::os_clipboard::invalidate_probe_cache(),
+            WindowEvent::KeyboardInput { event: key_ev, is_synthetic, .. }
+                if !is_synthetic && key_ev.state == ElementState::Pressed =>
+            {
+                let command = if cfg!(target_os = "macos") {
+                    self.modifiers.super_key()
+                } else {
+                    self.modifiers.control_key()
+                };
+                let is_v = matches!(&key_ev.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"))
+                    || matches!(key_ev.physical_key, PhysicalKey::Code(KeyCode::KeyV));
+                let is_paste = matches!(key_ev.logical_key, Key::Named(NamedKey::Paste))
+                    || (command && !self.modifiers.alt_key() && is_v)
+                    || (cfg!(target_os = "windows")
+                        && self.modifiers.shift_key()
+                        && matches!(key_ev.logical_key, Key::Named(NamedKey::Insert)));
+                if is_paste {
+                    crate::os_clipboard::note_paste_key(self.modifiers.shift_key());
+                }
+            }
+            _ => {}
+        }
+        let redraw = matches!(event, WindowEvent::RedrawRequested);
+        if !self.initialized.get() {
+            return;
+        }
+        if redraw && self.root_window.is_none() {
+            self.root_window = Some(id);
+        }
+        let root = self.root_window == Some(id);
+        // A redraw before this refresh's frame start (input, resize: paced
+        // repaints already ask for it then) waits for that start, so one
+        // frame begins each refresh.
+        if root && redraw && self.vblank_slot(event_loop).is_some_and(|slot| slot > Instant::now() + slot_early()) {
+            self.deferred_redraw = Some(id);
+            return;
+        }
+        let wheel = root && matches!(event, WindowEvent::MouseWheel { .. });
+        let trace_wheel = wheel && wheel_trace_enabled();
+        let received = wheel.then(Instant::now);
+        if trace_wheel {
+            self.wheel_received = received;
+        }
+        // Wayland can defer request_redraw until a compositor callback.
+        // Submit isolated wheel input now. Frequent wheel events use winit's
+        // normal coalescing, and Play retains its simulation cadence.
+        let idle_wheel = cfg!(target_os = "linux") && received.is_some_and(|now| {
+            let isolated = self.last_wheel.replace(now).is_none_or(|last| now - last >= Duration::from_millis(60));
+            isolated && self.app_handle.borrow().as_ref().and_then(Weak::upgrade).is_some_and(|app| {
+                !app.borrow().ed.game.is_playing()
+            })
+        });
+        if root && redraw {
+            self.pace_next = self
+                .pace_period(event_loop)
+                .map(|period| next_paced_deadline(self.pace_next, Instant::now(), period));
+            // The display frame starts with the redraw (UI, paint, present);
+            // app.rs leaves the boundary to this loop when it runs.
+            NATIVE_FRAMES.store(true, std::sync::atomic::Ordering::Relaxed);
+            renge_core::profiler::frame(renge_core::profiler::FrameKind::Render);
+        }
+        let _redraw = renge_core::bench::scope(if redraw { "native_redraw" } else { "loop_window_event" });
+        let started = (root && redraw).then(|| {
+            crate::present_trace::redraw_begin();
+            Instant::now()
+        });
+        self.eframe.window_event(event_loop, id, event);
+        if let Some(started) = started {
+            crate::present_trace::redraw_end();
+            self.redrawn(started);
+        }
+        if idle_wheel && !event_loop.exiting() {
+            self.eframe.window_event(event_loop, id, WindowEvent::RedrawRequested);
+        }
+        if root && (redraw || idle_wheel) {
+            if let Some(received) = self.wheel_received.take() {
+                eprintln!("[wheel] window event to present return {:.2} ms (immediate {idle_wheel})",
+                    received.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+    }
+
+    fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        let _s = renge_core::bench::scope("loop_device_event");
+        self.eframe.device_event(event_loop, id, event);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, mut event: UserEvent) {
+        let _s = renge_core::bench::scope("loop_user_event");
+        // Schedule requested frames without sleeping in the UI thread. Winit
+        // window input and resize can still trigger an immediate redraw.
+        #[allow(irrefutable_let_patterns)]
+        if let UserEvent::RequestRepaint { viewport_id, when, .. } = &mut event {
+            if *viewport_id == egui::ViewportId::ROOT {
+                if let Some(period) = self.pace_period(event_loop) {
+                    let now = Instant::now();
+                    let floor = self
+                        .pace_next
+                        .map(|due| due.min(now + period))
+                        .or_else(|| self.last_ui_frame().map(|last| last + period));
+                    if let Some(floor) = floor {
+                        *when = (*when).max(floor);
+                    }
+                }
+                if let Some(slot) = self.vblank_slot(event_loop) {
+                    *when = (*when).max(slot);
+                }
+            }
+        }
+        #[allow(irrefutable_let_patterns)]
+        if let UserEvent::RequestRepaint { viewport_id, when, cumulative_pass_nr } = &event {
+            if *viewport_id == egui::ViewportId::ROOT {
+                let current = self.egui_ctx.borrow().as_ref().map(|c| c.cumulative_pass_nr_for(*viewport_id));
+                if let Some(asked) = redraw_asked(*when, Instant::now(), *cumulative_pass_nr, current) {
+                    self.redraw_wanted = Some(earliest_unserved(self.redraw_wanted, asked, self.last_ui_frame()));
+                }
+            }
+        }
+        self.eframe.user_event(event_loop, event);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let s = renge_core::bench::scope("loop_about_to_wait");
+        self.eframe.about_to_wait(event_loop);
+        if event_loop.exiting() {
+            return;
+        }
+        drop(s);
+        // A root redraw deferred to its frame start: drawn once that comes.
+        if let Some(id) = self.deferred_redraw {
+            match self.vblank_slot(event_loop) {
+                Some(slot) if slot > Instant::now() + slot_early() => {
+                    event_loop.set_control_flow(with_plugin_deadline(event_loop.control_flow(), slot));
+                }
+                _ => {
+                    self.deferred_redraw = None;
+                    self.window_event(event_loop, id, WindowEvent::RedrawRequested);
+                    if event_loop.exiting() {
+                        return;
+                    }
+                }
+            }
+        }
+        self.idle_since = Some(Instant::now());
+        let _s = renge_core::bench::scope("loop_plugins_idle");
+        // A redraw dispatched in this iteration has already ticked plugins.
+        // If the compositor paused redraws, work from the deadline directly.
+        let Some(app) = self.app_handle.borrow().as_ref().and_then(Weak::upgrade) else {
+            return;
+        };
+        let now = Instant::now();
+        // A redraw asked for that hasn't come: the compositor stopped
+        // drawing the window (Wayland sends hidden surfaces no frame callbacks).
+        let hidden = stalled(self.redraw_wanted, app.borrow().last_ui_frame, now);
+        let deadline = app.borrow_mut().tick_between_frames(now, hidden);
+        // (checks again once the stall is long enough to count as hidden)
+        let deadline = match self.redraw_wanted.filter(|_| !hidden) {
+            Some(w) if app.borrow().last_ui_frame.is_none_or(|l| l < w) => {
+                Some(deadline.map_or(w + HIDDEN_AFTER, |d| d.min(w + HIDDEN_AFTER)))
+            }
+            _ => deadline,
+        };
+        if let Some(deadline) = deadline {
+            event_loop.set_control_flow(with_plugin_deadline(event_loop.control_flow(), deadline));
+        }
+    }
+}
+
+impl NativeLoop<'_> {
+    fn pace_period(&mut self, event_loop: &ActiveEventLoop) -> Option<Duration> {
+        let limit = renge_core::renge_settings::fps_limit_mode();
+        let unlimited = matches!(limit, renge_core::renge_settings::FpsLimit::Unlimited);
+        let cap_mhz = match limit {
+            renge_core::renge_settings::FpsLimit::Cap(f) => (f * 1000.0).round() as u32,
+            _ => 0,
+        };
+        let mailbox = eframe::egui_wgpu::winit::root_surface_uses_mailbox();
+        let refresh = if self.wayland {
+            crate::present_pacing::refresh_mhz().unwrap_or_else(|| self.refresh_mhz(event_loop))
+        } else {
+            0
+        };
+        if self.wayland {
+            crate::present_pacing::set_bypass_frame_callback(
+                wayland_bypass_frame_callback(self.wayland, mailbox, unlimited, cap_mhz, refresh),
+            );
+        }
+        let mhz = if unlimited {
+            return None;
+        } else if cap_mhz > 0 {
+            effective_cap_mhz(self.wayland, mailbox, cap_mhz, refresh)?
+        } else if self.pace_refresh && mailbox {
+            self.refresh_mhz(event_loop)
+        } else {
+            return None;
+        };
+        Some(frame_period(mhz))
+    }
+
+    fn refresh_mhz(&mut self, event_loop: &ActiveEventLoop) -> u32 {
+        if let Some((at, mhz)) = self.refresh_mhz {
+            if at.elapsed() < Duration::from_secs(2) {
+                return mhz;
+            }
+        }
+        let mhz = refresh_cap_mhz(event_loop.available_monitors().filter_map(|m| m.refresh_rate_millihertz()));
+        self.refresh_mhz = Some((Instant::now(), mhz));
+        mhz
+    }
+
+    fn last_ui_frame(&self) -> Option<Instant> {
+        self.app_handle.borrow().as_ref().and_then(Weak::upgrade).and_then(|app| app.borrow().last_ui_frame)
+    }
+
+    /// Wayland, with the compositor's presentation clock and Display refresh
+    /// pacing (not Unlimited or an active software cap): when the next root
+    /// frame begins (maybe already past). One begins each refresh, timed by
+    /// the recent redraws so it is ready mid-refresh (see present_pacing.rs).
+    /// None elsewhere.
+    fn vblank_slot(&mut self, event_loop: &ActiveEventLoop) -> Option<Instant> {
+        if !self.wayland || self.pace_period(event_loop).is_some() || crate::present_pacing::bypass_frame_callback() {
+            return None;
+        }
+        let (vblank, period) = crate::present_pacing::vblank()?;
+        let redraw_ms = quantile(&self.redraw_ms, renge_core::mech::PRESENT_CHAIN_QUANTILE)?;
+        let chain = Duration::from_secs_f32((redraw_ms + renge_core::mech::PRESENT_GPU_MARGIN_MS) / 1000.0);
+        next_frame_start(vblank, period, chain, self.frame_start?, renge_core::mech::PRESENT_READY_PHASE)
+    }
+
+    /// A root redraw that began at `started` has returned.
+    fn redrawn(&mut self, started: Instant) {
+        self.frame_start = Some(started);
+        self.deferred_redraw = None;
+        if self.redraw_ms.len() >= renge_core::mech::PRESENT_CHAIN_SAMPLES {
+            self.redraw_ms.pop_front();
+        }
+        self.redraw_ms.push_back(started.elapsed().as_secs_f32() * 1000.0);
+    }
+}
+
+fn is_wayland(event_loop: &EventLoop<UserEvent>) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::wayland::EventLoopExtWayland;
+        event_loop.is_wayland()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = event_loop;
+        false
+    }
+}
+
+/// Whether Wayland should bypass `wl_surface.frame` vblank throttling because
+/// the user selected Unlimited or an explicit FPS cap strictly above the
+/// display's refresh rate (+1 Hz tolerance) on a Mailbox surface.
+fn wayland_bypass_frame_callback(
+    wayland: bool,
+    mailbox: bool,
+    unlimited: bool,
+    cap_mhz: u32,
+    refresh_mhz: u32,
+) -> bool {
+    wayland
+        && mailbox
+        && (unlimited || (cap_mhz > 0 && (refresh_mhz == 0 || cap_mhz > refresh_mhz.saturating_add(1_000))))
+}
+
+/// On Wayland, `wl_surface.frame` (and `vblank_slot`) already pace frames to
+/// the display's refresh rate. Skip the redundant software timer when:
+/// - the explicit cap matches the refresh rate within 1 Hz (e.g. 144 FPS on a
+///   143.912 Hz panel), so it cannot beat against vblank and halve FPS; or
+/// - the surface is not Mailbox (e.g. FIFO vsync) and the cap is at or above
+///   the refresh rate.
+/// On a Mailbox surface, an explicit cap strictly above the refresh rate (e.g.
+/// 240 or 360 FPS on a 144 Hz panel) keeps the software timer and bypasses
+/// Wayland's `wl_surface.frame` throttle so it actually runs above refresh.
+fn effective_cap_mhz(wayland: bool, mailbox: bool, cap_mhz: u32, refresh_mhz: u32) -> Option<u32> {
+    if wayland && refresh_mhz > 0 {
+        if mailbox {
+            if cap_mhz.abs_diff(refresh_mhz) <= 1_000 {
+                return None;
+            }
+        } else if cap_mhz.saturating_add(1_000) >= refresh_mhz {
+            return None;
+        }
+    }
+    Some(cap_mhz)
+}
+
+/// The redraw cap for mailbox presentation on non-Wayland platforms: the
+/// fastest display's refresh rate in millihertz (a window can move to it),
+/// 60 Hz when none reports one.
+fn refresh_cap_mhz(millihertz: impl Iterator<Item = u32>) -> u32 {
+    millihertz.filter(|m| *m >= 24_000).max().unwrap_or(60_000)
+}
+
+fn frame_period(millihertz: u32) -> Duration {
+    Duration::from_nanos(1_000_000_000_000u64 / u64::from(millihertz.max(1)))
+}
+
+/// Phase-locked frame deadline so timer wakeup slack doesn't accumulate across
+/// frames, while re-anchoring after an idle gap, early input redraw, or overrun
+/// so no catch-up burst runs.
+fn next_paced_deadline(prev: Option<Instant>, now: Instant, period: Duration) -> Instant {
+    match prev {
+        Some(due) if now >= due && now.saturating_duration_since(due) < period => due + period,
+        _ => now + period,
+    }
+}
+
+/// The start of the frame after one that began at `last`, paced to a display
+/// whose vblanks fall on `vblank` + k × `period`: a frame taking `chain`
+/// (CPU, then GPU) starts so it is ready `ready_phase` of a refresh after a
+/// vblank, at the first such time half a refresh or more after `last` (one
+/// a refresh; a late frame starts at once). When a frame takes a refresh or
+/// longer there is no such time: the next starts a refresh after `last`
+/// (at once after a longer one), never two in one refresh.
+fn next_frame_start(vblank: Instant, period: Duration, chain: Duration, last: Instant, ready_phase: f32) -> Option<Instant> {
+    if period.is_zero() {
+        return None;
+    }
+    if chain >= period {
+        return Some(last + period);
+    }
+    let p = period.as_secs_f64();
+    let offset = (p * f64::from(ready_phase) - chain.as_secs_f64()).rem_euclid(p);
+    let since = |t: Instant| match t.checked_duration_since(vblank) {
+        Some(d) => d.as_secs_f64(),
+        None => -vblank.duration_since(t).as_secs_f64(),
+    };
+    let at = offset + ((since(last) + p / 2.0 - offset) / p).ceil() * p;
+    if at >= 0.0 {
+        Some(vblank + Duration::from_secs_f64(at))
+    } else {
+        vblank.checked_sub(Duration::from_secs_f64(-at))
+    }
+}
+
+/// How early a paced redraw may run before its frame start.
+fn slot_early() -> Duration {
+    Duration::from_secs_f32(renge_core::mech::PRESENT_SLOT_EARLY_MS / 1000.0)
+}
+
+fn quantile(samples: &VecDeque<f32>, q: f32) -> Option<f32> {
+    let mut sorted: Vec<f32> = samples.iter().copied().collect();
+    sorted.sort_by(f32::total_cmp);
+    let last = sorted.len().checked_sub(1)?;
+    Some(sorted[((last as f32 * q).round() as usize).min(last)])
+}
+
+fn wheel_trace_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RENGE_INPUT_TRACE").is_some())
+}
+
+fn with_plugin_deadline(flow: ControlFlow, deadline: Instant) -> ControlFlow {
+    match flow {
+        ControlFlow::Wait => ControlFlow::WaitUntil(deadline),
+        ControlFlow::WaitUntil(repaint) => ControlFlow::WaitUntil(deadline.min(repaint)),
+        ControlFlow::Poll => ControlFlow::Poll,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wayland_fps_cap_honors_above_refresh_on_mailbox_and_avoids_vblank_beat() {
+        // Matching refresh (within 1 Hz): skip redundant software timer so it
+        // cannot beat against vblank and halve FPS.
+        assert_eq!(effective_cap_mhz(true, true, 144_000, 143_912), None);
+        assert_eq!(effective_cap_mhz(true, true, 144_000, 144_001), None);
+        assert!(!wayland_bypass_frame_callback(true, true, false, 144_000, 143_912));
+        assert!(!wayland_bypass_frame_callback(true, true, false, 144_000, 144_001));
+
+        // Explicitly above refresh on Mailbox: honor the requested cap and
+        // bypass Wayland's wl_surface.frame vblank throttling.
+        assert_eq!(effective_cap_mhz(true, true, 240_000, 143_912), Some(240_000));
+        assert_eq!(effective_cap_mhz(true, true, 360_000, 143_912), Some(360_000));
+        assert!(wayland_bypass_frame_callback(true, true, false, 240_000, 143_912));
+        assert!(wayland_bypass_frame_callback(true, true, false, 360_000, 143_912));
+        assert!(wayland_bypass_frame_callback(true, true, false, 360_000, 0));
+
+        // Explicit Unlimited on Mailbox: bypass Wayland's wl_surface.frame throttle.
+        assert!(wayland_bypass_frame_callback(true, true, true, 0, 143_912));
+        assert!(wayland_bypass_frame_callback(true, true, true, 0, 0));
+
+        // FIFO vsync cannot exceed display refresh: skip redundant software timer
+        // and never bypass frame callbacks.
+        assert_eq!(effective_cap_mhz(true, false, 360_000, 143_912), None);
+        assert!(!wayland_bypass_frame_callback(true, false, false, 360_000, 143_912));
+        assert!(!wayland_bypass_frame_callback(true, false, true, 0, 143_912));
+
+        // Display refresh (default: unlimited=false, cap=0) and caps below refresh
+        // keep normal Wayland pacing.
+        assert!(!wayland_bypass_frame_callback(true, true, false, 0, 143_912));
+        assert_eq!(effective_cap_mhz(true, true, 60_000, 143_912), Some(60_000));
+        assert!(!wayland_bypass_frame_callback(true, true, false, 60_000, 143_912));
+
+        // Non-Wayland always uses the explicit cap directly.
+        assert_eq!(effective_cap_mhz(false, true, 144_000, 143_912), Some(144_000));
+        assert!(!wayland_bypass_frame_callback(false, true, false, 360_000, 143_912));
+        assert!(!wayland_bypass_frame_callback(false, true, true, 0, 143_912));
+    }
+
+    #[test]
+    fn a_repaint_sent_as_the_last_pass_began_still_wants_the_next_frame() {
+        // While egui keeps repainting, its request for the next frame is sent as
+        // pass 7 begins (`when` = that start), before the pass's ui runs; the loop
+        // reads it once the pass is drawn. A window that then gets no redraw must
+        // count as hidden, or Play, Team Create and MCP calls stop with it.
+        let ms = Duration::from_millis;
+        let begin = Instant::now();
+        let ui = begin + ms(1);
+        let read = begin + ms(20);
+        let asked = redraw_asked(begin, read, 7, Some(8)).unwrap();
+        let wanted = Some(earliest_unserved(Some(begin - ms(16)), asked, Some(ui)));
+        assert!(!stalled(wanted, Some(ui), read + ms(100)));
+        assert!(stalled(wanted, Some(ui), read + HIDDEN_AFTER));
+        // a frame drawn after it serves it
+        assert!(!stalled(wanted, Some(read + ms(5)), read + HIDDEN_AFTER));
+    }
+
+    #[test]
+    fn outdated_repaints_ask_for_nothing_and_future_ones_keep_their_time() {
+        let now = Instant::now();
+        let later = now + Duration::from_millis(500);
+        // eframe drops a request whose pass has been followed by another drawn one
+        assert_eq!(redraw_asked(now, now, 3, Some(5)), None);
+        assert_eq!(redraw_asked(later, now, 5, Some(5)), Some(later));
+        assert_eq!(redraw_asked(now - Duration::from_millis(5), now, 5, None), Some(now));
+    }
+
+    #[test]
+    fn the_earliest_unserved_redraw_is_kept() {
+        let ms = Duration::from_millis;
+        let t = Instant::now();
+        assert_eq!(earliest_unserved(Some(t), t + ms(50), Some(t - ms(1))), t);
+        assert_eq!(earliest_unserved(Some(t), t + ms(50), Some(t + ms(10))), t + ms(50));
+        assert_eq!(earliest_unserved(None, t, None), t);
+    }
+
+    #[test]
+    fn mailbox_redraws_are_capped_at_the_fastest_display() {
+        assert_eq!(refresh_cap_mhz([59_951, 143_998].into_iter()), 143_998);
+        assert_eq!(refresh_cap_mhz(std::iter::empty()), 60_000);
+        assert_eq!(refresh_cap_mhz([0].into_iter()), 60_000);
+        assert_eq!(frame_period(144_000), Duration::from_nanos(6_944_444));
+        assert_eq!(frame_period(143_912), Duration::from_nanos(6_948_690));
+    }
+
+    #[test]
+    fn paced_deadline_keeps_grid_without_catchup_burst() {
+        let t0 = Instant::now();
+        let period = frame_period(144_000);
+        let d1 = next_paced_deadline(None, t0, period);
+        assert_eq!(d1, t0 + period);
+        // Slightly late wakeup stays on the grid instead of drifting forward.
+        let d2 = next_paced_deadline(Some(d1), d1 + Duration::from_micros(300), period);
+        assert_eq!(d2, t0 + period * 2);
+        // Idle gap (> 1 period late) re-anchors instead of bursting.
+        let after_idle = d2 + period * 3;
+        assert_eq!(next_paced_deadline(Some(d2), after_idle, period), after_idle + period);
+        // Early input-driven redraw re-anchors forward from now.
+        let early = d2 - Duration::from_millis(2);
+        assert_eq!(next_paced_deadline(Some(d2), early, period), early + period);
+    }
+
+    #[test]
+    fn plugin_deadline_wakes_a_sleeping_event_loop_without_delaying_redraws() {
+        let now = Instant::now();
+        let deadline = now + Duration::from_millis(100);
+        let later = deadline + Duration::from_millis(1);
+        assert_eq!(
+            with_plugin_deadline(ControlFlow::Wait, deadline),
+            ControlFlow::WaitUntil(deadline)
+        );
+        assert_eq!(
+            with_plugin_deadline(ControlFlow::WaitUntil(later), deadline),
+            ControlFlow::WaitUntil(deadline)
+        );
+        assert_eq!(
+            with_plugin_deadline(ControlFlow::WaitUntil(now), deadline),
+            ControlFlow::WaitUntil(now)
+        );
+        assert_eq!(
+            with_plugin_deadline(ControlFlow::Poll, deadline),
+            ControlFlow::Poll
+        );
+    }
+
+    #[test]
+    fn paced_frames_start_once_a_refresh_ready_mid_refresh() {
+        let ms = |m: f64| Duration::from_secs_f64(m / 1000.0);
+        let vblank = Instant::now() + Duration::from_secs(1);
+        let next = |last| next_frame_start(vblank, ms(6.0), ms(5.0), last, 0.5).unwrap();
+        let at = |last, want: Instant| {
+            let got: Instant = next(last);
+            assert!(got.max(want) - got.min(want) < Duration::from_micros(1), "{:?} != {:?}", got - vblank, want - vblank);
+        };
+        // A 5 ms frame ready 3 ms into a refresh starts 4 ms after a vblank,
+        // one a refresh.
+        at(vblank + ms(4.0), vblank + ms(10.0));
+        at(vblank + ms(10.0), vblank + ms(16.0));
+        // The vblank reported can be after the last start.
+        at(vblank - ms(2.0), vblank + ms(4.0));
+        // An early redraw (input) moves the next start to the refresh after.
+        at(vblank + ms(8.0), vblank + ms(16.0));
+        // A late one doesn't begin a second frame in its refresh.
+        at(vblank + ms(5.0), vblank + ms(10.0));
+        // A frame of a refresh or more: the next a refresh after it at the earliest.
+        assert_eq!(next_frame_start(vblank, ms(6.0), ms(6.0), vblank, 0.5), Some(vblank + ms(6.0)));
+    }
+
+}
+
+/// Set once the windowed loop marks the display frames itself.
+pub static NATIVE_FRAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

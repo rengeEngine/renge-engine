@@ -1,0 +1,14 @@
+The mannequin and its animations are by Quaternius (quaternius.com), from
+
+  Universal Animation Library [Standard]
+  https://opengameart.org/content/universal-animation-library
+  Universal Animation Library 2 [Standard]
+  https://opengameart.org/content/universal-animation-library-2
+
+and are in the public domain (CC0 1.0,
+https://creativecommons.org/publicdomain/zero/1.0/). No credit is needed.
+
+tools/character/build.py made body.mesh.gz and animations.bin.gz from them:
+turned to face -Z, sized in studs, recoloured, and with frames that say
+nothing new left out. "climb" and "hold-tool" were made there; the "tool-…"
+clips are the packs' own from the waist up.

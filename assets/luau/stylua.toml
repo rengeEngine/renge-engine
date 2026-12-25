@@ -1,0 +1,4 @@
+syntax = "Luau"
+indent_type = "Tabs"
+quote_style = "AutoPreferDouble"
+call_parentheses = "Input"

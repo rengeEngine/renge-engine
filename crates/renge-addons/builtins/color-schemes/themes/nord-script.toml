@@ -1,0 +1,63 @@
+id = "renge.nord"
+name = "Nord"
+appearance = "dark"
+
+[tokens]
+plain = "#e5e9f0"
+keyword = { color = "#81a1c1", bold = true }
+bool_nil = { color = "#81a1c1", bold = true }
+type_keyword = { color = "#81a1c1", bold = true }
+function_call = "#88c0d0"
+method_call = "#88c0d0"
+property = "#d8dee9"
+self_var = { color = "#d08770", italic = true }
+string = "#a3be8c"
+string_escape = "#d08770"
+number = "#b48ead"
+comment = { color = "#7b88a1", italic = true }
+operator = "#81a1c1"
+bracket = "#d8dee9"
+type_annotation = "#8fbcbb"
+global = "#c46e76"
+
+[chrome]
+background = "#2e3440"
+gutter_bg = "#2b303b"
+gutter_fg = "#7b88a1"
+gutter_active_fg = "#e5e9f0"
+active_line_bg = "#3b425266"
+indent_guide = "#4c566a88"
+indent_guide_active = "#88c0d088"
+bracket_match_bg = "#81a1c13d"
+search_match_bg = "#8fbcbb38"
+search_active_bg = "#d0877066"
+diag_error_bg = "#e0808a28"
+diag_warn_bg = "#ebcb8b24"
+diff_added = "#a3be8c"
+diff_modified = "#81a1c1"
+diff_removed = "#e0808a"
+overview_thumb = "#c0c8d664"
+overview_caret = "#88c0d0d8"
+
+[autocomplete]
+menu_bg = "#2b303b"
+selected_bg = "#46566e"
+primary_text = "#e5e9f0"
+secondary_text = "#c0c8d6"
+selected_text = "#ffffff"
+kind_keyword = "#81a1c1"
+kind_local = "#e5e9f0"
+kind_function = "#88c0d0"
+kind_method = "#88c0d0"
+kind_property = "#d8dee9"
+kind_event = "#d08770"
+kind_service = "#8fbcbb"
+kind_class = "#ebcb8b"
+kind_enum = "#a3be8c"
+kind_enum_item = "#8fbcbb"
+kind_instance = "#81a1c1"
+kind_global = "#c46e76"
+kind_field = "#d8dee9"
+kind_type = "#8fbcbb"
+kind_plugin = "#b48ead"
+kind_snippet = "#a3be8c"

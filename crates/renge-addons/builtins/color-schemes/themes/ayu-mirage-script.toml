@@ -1,0 +1,63 @@
+id = "renge.ayu-mirage"
+name = "Ayu Mirage"
+appearance = "dark"
+
+[tokens]
+plain = "#cccac2"
+keyword = { color = "#ffad66", bold = true }
+bool_nil = { color = "#dfbfff", bold = true }
+type_keyword = { color = "#ffad66", bold = true }
+function_call = "#ffd173"
+method_call = "#ffd173"
+property = "#f28779"
+self_var = { color = "#5ccfe6", italic = true }
+string = "#d5ff80"
+string_escape = "#ffad66"
+number = "#dfbfff"
+comment = { color = "#6e7c8e", italic = true }
+operator = "#f29e74"
+bracket = "#cccac2"
+type_annotation = "#73d0ff"
+global = "#f28779"
+
+[chrome]
+background = "#1f2430"
+gutter_bg = "#1c212b"
+gutter_fg = "#6e7c8e"
+gutter_active_fg = "#cccac2"
+active_line_bg = "#2b314266"
+indent_guide = "#383f5288"
+indent_guide_active = "#ffcc6688"
+bracket_match_bg = "#73d0ff3d"
+search_match_bg = "#95e6cb38"
+search_active_bg = "#ffad6666"
+diag_error_bg = "#ff666628"
+diag_warn_bg = "#ffcc6624"
+diff_added = "#87d96c"
+diff_modified = "#73d0ff"
+diff_removed = "#ff6666"
+overview_thumb = "#9ba1ad64"
+overview_caret = "#ffcc66d8"
+
+[autocomplete]
+menu_bg = "#1c212b"
+selected_bg = "#3a4560"
+primary_text = "#cccac2"
+secondary_text = "#9ba1ad"
+selected_text = "#ffffff"
+kind_keyword = "#ffad66"
+kind_local = "#cccac2"
+kind_function = "#ffd173"
+kind_method = "#ffd173"
+kind_property = "#f28779"
+kind_event = "#ffad66"
+kind_service = "#95e6cb"
+kind_class = "#ffd173"
+kind_enum = "#d5ff80"
+kind_enum_item = "#95e6cb"
+kind_instance = "#73d0ff"
+kind_global = "#f28779"
+kind_field = "#f28779"
+kind_type = "#73d0ff"
+kind_plugin = "#f28779"
+kind_snippet = "#d5ff80"

@@ -1,0 +1,63 @@
+id = "renge.solarized-light"
+name = "Solarized Light"
+appearance = "light"
+
+[tokens]
+plain = "#4a5c62"
+keyword = { color = "#7a8d00", bold = true }
+bool_nil = { color = "#cb4b16", bold = true }
+type_keyword = { color = "#7a8d00", bold = true }
+function_call = "#268bd2"
+method_call = "#268bd2"
+property = "#586e75"
+self_var = { color = "#cb4b16", italic = true }
+string = "#27948c"
+string_escape = "#cb4b16"
+number = "#d33682"
+comment = { color = "#818e8e", italic = true }
+operator = "#7a8d00"
+bracket = "#657b83"
+type_annotation = "#a77e00"
+global = "#dc322f"
+
+[chrome]
+background = "#fdf6e3"
+gutter_bg = "#f5eeda"
+gutter_fg = "#879494"
+gutter_active_fg = "#324a53"
+active_line_bg = "#eee8d566"
+indent_guide = "#d9d2bd88"
+indent_guide_active = "#268bd288"
+bracket_match_bg = "#268bd23d"
+search_match_bg = "#2aa19838"
+search_active_bg = "#cb4b1666"
+diag_error_bg = "#dc322f28"
+diag_warn_bg = "#9f790024"
+diff_added = "#718400"
+diff_modified = "#268bd2"
+diff_removed = "#dc322f"
+overview_thumb = "#546a7064"
+overview_caret = "#268bd2d8"
+
+[autocomplete]
+menu_bg = "#f5eeda"
+selected_bg = "#cfe5e4"
+primary_text = "#324a53"
+secondary_text = "#546a70"
+selected_text = "#101010"
+kind_keyword = "#7a8d00"
+kind_local = "#324a53"
+kind_function = "#268bd2"
+kind_method = "#268bd2"
+kind_property = "#586e75"
+kind_event = "#cb4b16"
+kind_service = "#27948c"
+kind_class = "#a77e00"
+kind_enum = "#7a8d00"
+kind_enum_item = "#27948c"
+kind_instance = "#268bd2"
+kind_global = "#dc322f"
+kind_field = "#586e75"
+kind_type = "#a77e00"
+kind_plugin = "#d33682"
+kind_snippet = "#7a8d00"

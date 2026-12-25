@@ -1,0 +1,11 @@
+schema = 1
+id = "renge.monokai"
+name = "Monokai Classic"
+version = "1.0.0"
+author = "Renge"
+description = "Script Editor syntax theme only — warm charcoal Monokai with magenta keywords, lime functions, and golden strings."
+min_renge = "0.8.0"
+platforms = ["desktop", "web"]
+
+[contributes]
+script_themes = ["themes/monokai-script.toml"]

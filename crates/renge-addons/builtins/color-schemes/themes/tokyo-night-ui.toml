@@ -1,0 +1,37 @@
+id = "renge.tokyo-night"
+name = "Tokyo Night"
+appearance = "dark"
+
+[colors]
+bg = "#16161e"
+panel = "#1a1b26"
+panel_alt = "#292e42"
+panel_dark = "#16161e"
+menu_bar = "#16161e"
+active_tab = "#292e42"
+divider = "#3b4261"
+text = "#c0caf5"
+text_dim = "#a9b1d6"
+accent = "#7aa2f7"
+select = "#7aa2f7"
+select_bg = "#283457"
+hover_bg = "#34394f"
+hover_3d = "#9bb9f9"
+faint_bg = "#1f2230"
+info = "#7dcfff"
+warn = "#e0af68"
+error = "#f7768e"
+success = "#9ece6a"
+selection_text = "#ffffff"
+device_bar_bg = "#16161e"
+device_pill_bg = "#292e42"
+device_pill_open_bg = "#c0caf5"
+device_chip_bg = "#292e42"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

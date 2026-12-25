@@ -1,0 +1,63 @@
+id = "renge.kanagawa-wave"
+name = "Kanagawa Wave"
+appearance = "dark"
+
+[tokens]
+plain = "#dcd7ba"
+keyword = { color = "#957fb8", bold = true }
+bool_nil = { color = "#ffa066", bold = true }
+type_keyword = { color = "#957fb8", bold = true }
+function_call = "#7e9cd8"
+method_call = "#7e9cd8"
+property = "#e6c384"
+self_var = { color = "#e46876", italic = true }
+string = "#98bb6c"
+string_escape = "#ffa066"
+number = "#d27e99"
+comment = { color = "#727169", italic = true }
+operator = "#c0a36e"
+bracket = "#9cabca"
+type_annotation = "#7aa89f"
+global = "#e46876"
+
+[chrome]
+background = "#1f1f28"
+gutter_bg = "#181820"
+gutter_fg = "#727169"
+gutter_active_fg = "#dcd7ba"
+active_line_bg = "#2a2a3766"
+indent_guide = "#36364688"
+indent_guide_active = "#7e9cd888"
+bracket_match_bg = "#7e9cd83d"
+search_match_bg = "#7aa89f38"
+search_active_bg = "#ffa06666"
+diag_error_bg = "#e8242428"
+diag_warn_bg = "#ff9e3b24"
+diff_added = "#98bb6c"
+diff_modified = "#7e9cd8"
+diff_removed = "#e82424"
+overview_thumb = "#a6a28b64"
+overview_caret = "#7e9cd8d8"
+
+[autocomplete]
+menu_bg = "#181820"
+selected_bg = "#2d4f67"
+primary_text = "#dcd7ba"
+secondary_text = "#a6a28b"
+selected_text = "#ffffff"
+kind_keyword = "#957fb8"
+kind_local = "#dcd7ba"
+kind_function = "#7e9cd8"
+kind_method = "#7e9cd8"
+kind_property = "#e6c384"
+kind_event = "#ffa066"
+kind_service = "#7aa89f"
+kind_class = "#e6c384"
+kind_enum = "#98bb6c"
+kind_enum_item = "#7aa89f"
+kind_instance = "#7e9cd8"
+kind_global = "#e46876"
+kind_field = "#e6c384"
+kind_type = "#7aa89f"
+kind_plugin = "#d27e99"
+kind_snippet = "#98bb6c"

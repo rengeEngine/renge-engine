@@ -1,0 +1,63 @@
+id = "renge.tokyo-night"
+name = "Tokyo Night"
+appearance = "dark"
+
+[tokens]
+plain = "#c0caf5"
+keyword = { color = "#bb9af7", bold = true }
+bool_nil = { color = "#ff9e64", bold = true }
+type_keyword = { color = "#bb9af7", bold = true }
+function_call = "#7aa2f7"
+method_call = "#7aa2f7"
+property = "#73daca"
+self_var = { color = "#f7768e", italic = true }
+string = "#9ece6a"
+string_escape = "#ff9e64"
+number = "#ff9e64"
+comment = { color = "#5d658e", italic = true }
+operator = "#89ddff"
+bracket = "#a9b1d6"
+type_annotation = "#2ac3de"
+global = "#f7768e"
+
+[chrome]
+background = "#1a1b26"
+gutter_bg = "#16161e"
+gutter_fg = "#565f89"
+gutter_active_fg = "#c0caf5"
+active_line_bg = "#292e4266"
+indent_guide = "#3b426188"
+indent_guide_active = "#7aa2f788"
+bracket_match_bg = "#7aa2f73d"
+search_match_bg = "#73daca38"
+search_active_bg = "#ff9e6466"
+diag_error_bg = "#f7768e28"
+diag_warn_bg = "#e0af6824"
+diff_added = "#9ece6a"
+diff_modified = "#7aa2f7"
+diff_removed = "#f7768e"
+overview_thumb = "#a9b1d664"
+overview_caret = "#7aa2f7d8"
+
+[autocomplete]
+menu_bg = "#16161e"
+selected_bg = "#283457"
+primary_text = "#c0caf5"
+secondary_text = "#a9b1d6"
+selected_text = "#ffffff"
+kind_keyword = "#bb9af7"
+kind_local = "#c0caf5"
+kind_function = "#7aa2f7"
+kind_method = "#7aa2f7"
+kind_property = "#73daca"
+kind_event = "#ff9e64"
+kind_service = "#73daca"
+kind_class = "#e0af68"
+kind_enum = "#9ece6a"
+kind_enum_item = "#73daca"
+kind_instance = "#7aa2f7"
+kind_global = "#f7768e"
+kind_field = "#73daca"
+kind_type = "#2ac3de"
+kind_plugin = "#bb9af7"
+kind_snippet = "#9ece6a"

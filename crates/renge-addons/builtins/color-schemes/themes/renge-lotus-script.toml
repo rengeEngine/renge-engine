@@ -1,0 +1,63 @@
+id = "renge.renge-lotus"
+name = "Renge Lotus"
+appearance = "dark"
+
+[tokens]
+plain = "#ece8f2"
+keyword = { color = "#e88fb4", bold = true }
+bool_nil = { color = "#ffab7a", bold = true }
+type_keyword = { color = "#e88fb4", bold = true }
+function_call = "#8fb8f2"
+method_call = "#8fb8f2"
+property = "#c3a1f0"
+self_var = { color = "#c3a1f0", italic = true }
+string = "#a5d6a0"
+string_escape = "#ffab7a"
+number = "#ffab7a"
+comment = { color = "#85748c", italic = true }
+operator = "#8fd3d0"
+bracket = "#a8a0b8"
+type_annotation = "#f4d08a"
+global = "#ff6b7a"
+
+[chrome]
+background = "#201d27"
+gutter_bg = "#1b1821"
+gutter_fg = "#85748c"
+gutter_active_fg = "#ece8f2"
+active_line_bg = "#2d293766"
+indent_guide = "#3b354888"
+indent_guide_active = "#e88fb488"
+bracket_match_bg = "#8fb8f23d"
+search_match_bg = "#8fd3d038"
+search_active_bg = "#ffab7a66"
+diag_error_bg = "#ff5c6c28"
+diag_warn_bg = "#f4b86024"
+diff_added = "#8fd694"
+diff_modified = "#8fb8f2"
+diff_removed = "#ff5c6c"
+overview_thumb = "#a8a0b864"
+overview_caret = "#e88fb4d8"
+
+[autocomplete]
+menu_bg = "#1b1821"
+selected_bg = "#5a2f48"
+primary_text = "#ece8f2"
+secondary_text = "#a8a0b8"
+selected_text = "#ffffff"
+kind_keyword = "#e88fb4"
+kind_local = "#ece8f2"
+kind_function = "#8fb8f2"
+kind_method = "#8fb8f2"
+kind_property = "#c3a1f0"
+kind_event = "#ffab7a"
+kind_service = "#8fd3d0"
+kind_class = "#f4d08a"
+kind_enum = "#a5d6a0"
+kind_enum_item = "#8fd3d0"
+kind_instance = "#8fb8f2"
+kind_global = "#ff6b7a"
+kind_field = "#c3a1f0"
+kind_type = "#f4d08a"
+kind_plugin = "#e88fb4"
+kind_snippet = "#a5d6a0"

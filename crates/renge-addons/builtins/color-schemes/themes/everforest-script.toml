@@ -1,0 +1,63 @@
+id = "renge.everforest"
+name = "Everforest"
+appearance = "dark"
+
+[tokens]
+plain = "#d3c6aa"
+keyword = { color = "#e67e80", bold = true }
+bool_nil = { color = "#d699b6", bold = true }
+type_keyword = { color = "#e67e80", bold = true }
+function_call = "#a7c080"
+method_call = "#a7c080"
+property = "#7fbbb3"
+self_var = { color = "#d699b6", italic = true }
+string = "#83c092"
+string_escape = "#e69875"
+number = "#d699b6"
+comment = { color = "#859289", italic = true }
+operator = "#e69875"
+bracket = "#9da9a0"
+type_annotation = "#dbbc7f"
+global = "#e69875"
+
+[chrome]
+background = "#2d353b"
+gutter_bg = "#272e33"
+gutter_fg = "#859289"
+gutter_active_fg = "#d3c6aa"
+active_line_bg = "#3d484d66"
+indent_guide = "#4f585e88"
+indent_guide_active = "#a7c08088"
+bracket_match_bg = "#7fbbb33d"
+search_match_bg = "#83c09238"
+search_active_bg = "#e6987566"
+diag_error_bg = "#e67e8028"
+diag_warn_bg = "#dbbc7f24"
+diff_added = "#a7c080"
+diff_modified = "#7fbbb3"
+diff_removed = "#e67e80"
+overview_thumb = "#9da9a064"
+overview_caret = "#a7c080d8"
+
+[autocomplete]
+menu_bg = "#272e33"
+selected_bg = "#425047"
+primary_text = "#d3c6aa"
+secondary_text = "#9da9a0"
+selected_text = "#ffffff"
+kind_keyword = "#e67e80"
+kind_local = "#d3c6aa"
+kind_function = "#a7c080"
+kind_method = "#a7c080"
+kind_property = "#7fbbb3"
+kind_event = "#e69875"
+kind_service = "#83c092"
+kind_class = "#dbbc7f"
+kind_enum = "#a7c080"
+kind_enum_item = "#83c092"
+kind_instance = "#7fbbb3"
+kind_global = "#e67e80"
+kind_field = "#7fbbb3"
+kind_type = "#dbbc7f"
+kind_plugin = "#d699b6"
+kind_snippet = "#a7c080"

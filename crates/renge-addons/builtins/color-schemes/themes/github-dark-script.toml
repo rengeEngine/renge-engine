@@ -1,0 +1,63 @@
+id = "renge.github-dark"
+name = "GitHub Dark"
+appearance = "dark"
+
+[tokens]
+plain = "#e6edf3"
+keyword = { color = "#ff7b72", bold = true }
+bool_nil = { color = "#79c0ff", bold = true }
+type_keyword = { color = "#ff7b72", bold = true }
+function_call = "#d2a8ff"
+method_call = "#d2a8ff"
+property = "#79c0ff"
+self_var = { color = "#ffa657", italic = true }
+string = "#a5d6ff"
+string_escape = "#ffa657"
+number = "#79c0ff"
+comment = { color = "#8b949e", italic = true }
+operator = "#ff7b72"
+bracket = "#e6edf3"
+type_annotation = "#ffa657"
+global = "#ffa657"
+
+[chrome]
+background = "#0d1117"
+gutter_bg = "#0b0f14"
+gutter_fg = "#8b949e"
+gutter_active_fg = "#e6edf3"
+active_line_bg = "#21262d66"
+indent_guide = "#30363d88"
+indent_guide_active = "#58a6ff88"
+bracket_match_bg = "#79c0ff3d"
+search_match_bg = "#a5d6ff38"
+search_active_bg = "#ffa65766"
+diag_error_bg = "#ff7b7228"
+diag_warn_bg = "#d2992224"
+diff_added = "#3fb950"
+diff_modified = "#79c0ff"
+diff_removed = "#ff7b72"
+overview_thumb = "#9aa4af64"
+overview_caret = "#58a6ffd8"
+
+[autocomplete]
+menu_bg = "#0b0f14"
+selected_bg = "#1c3a5e"
+primary_text = "#e6edf3"
+secondary_text = "#9aa4af"
+selected_text = "#ffffff"
+kind_keyword = "#ff7b72"
+kind_local = "#e6edf3"
+kind_function = "#d2a8ff"
+kind_method = "#d2a8ff"
+kind_property = "#79c0ff"
+kind_event = "#ffa657"
+kind_service = "#a5d6ff"
+kind_class = "#d29922"
+kind_enum = "#3fb950"
+kind_enum_item = "#a5d6ff"
+kind_instance = "#79c0ff"
+kind_global = "#ff7b72"
+kind_field = "#79c0ff"
+kind_type = "#ffa657"
+kind_plugin = "#ff7b72"
+kind_snippet = "#3fb950"

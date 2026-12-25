@@ -1,0 +1,67 @@
+# The renderer's reference scenes
+
+Five places the picture is judged by, all in one file, with cameras that never
+move. Take the same pictures and timings before and after a change to the
+renderer and compare them. What the picture should look like is in
+[docs/RENDERER-PLAN.md](../../docs/RENDERER-PLAN.md).
+
+| View | Scene | What to look for |
+|---|---|---|
+| 1 | A dark room with one warm lamp | colour from the red and the green wall on the floor and ceiling; dark corners you can still read; no light in the room behind the door; reflections on the wet floor; the table's thin legs on the ground |
+| 2 | Outside in the sun | terrain, water, clouds, the trees' shadows, glass, the sign, brightness and haze |
+| 3 | Metal and glass | gold, steel, foil, rust, plastic, concrete and glass told apart; a steel sheet that should mirror the room; water, a custom shader and a floating sign |
+| 4 | A hall with 52 lamps | shadows from many lamps at once, the wood's shine, the polished desk |
+| 5 | Fast things | three runners at 40, 60 and 80 studs a second, a fan, a swinging lamp, a pane of glass, a part a custom shader bends; thin bars that shimmer first |
+| 6 | View 4 with the camera rushing through at 80 studs a second | ghosting, flicker, popping |
+
+## Taking them
+
+```sh
+renge-engine --build scenes.renge checks/renderer/scenes.project.json
+
+# a picture of view 1, twelve seconds in, as big as a full screen of 2940 x 1912
+RENGE_PERF_QUALITY=manual renge-player scenes.renge --play --headless \
+  --window 1470x956 --device-scale 2 \
+  --luau client checks/renderer/view-1.luau@3 --shots 12 --screenshot 1.png
+
+# frames right after each other
+... --luau client checks/renderer/view-5.luau@3 --fixed-dt 0.016667 --shots 12,12.0167,12.0333,12.05 --screenshot 5.png
+
+# times, with the graphics chip's for each pass
+RENGE_GPU_TIMING=1 RENGE_PERF_FPS=unlimited RENGE_PERF_QUALITY=manual RENGE_BENCH_WARMUP=8 \
+  renge-player scenes.renge --play --headless --window 1470x956 --device-scale 2 \
+  --luau client checks/renderer/view-1.luau@2 --bench 1.json --seconds 5
+```
+
+`RENGE_PERF_RESOLUTION`, `RENGE_PERF_SSAO` and the others choose the settings; a
+preset's values are in `PRESET_VALUES`, `crates/renge-core/src/renge_settings.rs`.
+Time one at a time, with nothing else running, and give runs at the same time
+settings folders (`HOME`) of their own.
+
+## Movement
+
+`RENGE_MOTION=view` shows how far everything moved since the last frame instead
+of the picture: gray stands still, the hue is the way it went.
+`RENGE_MOTION=frames:FOLDER,FIRST,COUNT` writes that and the picture of COUNT
+frames, from the FIRST drawn on (with `--fixed-dt 0.016667` about 60 a second;
+loading counts too). [movement.rs](movement.rs) moves each of them by the data
+and compares it with the next.
+
+## Upscaling
+
+A build that shows a still picture well can still smear a moving one, so
+compare frames right after each other: views 5 and 6 with
+`RENGE_MOTION=frames:FOLDER,640,6` (view 6: `330`), once with
+`RENGE_PERF_UPSCALING=off` and once for each of `quality`, `balanced` and
+`performance`. Look at full size at the runners' outlines, the floor where they
+just were, the edges of the glass pane, the ball's shadow and thin bars.
+
+## Bounced light
+
+[leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and
+looks into one of them; the numbers at its top choose the thickness of the walls, how the
+rooms are turned and moved, the time of day, and a lamp next door or a flashlight inside.
+Without a light of its own the room has to be black, by day too, wherever it stands and
+however thin its walls are. With the flashlight the whole room is lit softly and nothing
+may break into tiles as the light swings. View 5's turning lamp shows the same on a big
+ceiling; brighten the picture to see it.

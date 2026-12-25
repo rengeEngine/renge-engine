@@ -1,0 +1,56 @@
+[package]
+name = "renge-core"
+description = "Document, math, shared data types, asset cache, terrain data, logging and bench for renge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+blake3 = "1"
+log = "0.4"
+rbx_dom_weak = "4"
+rbx_binary = "3"
+# DataModelPatch.rengem's compressed chunks (core_scripts.rs; rbx_binary's own)
+zstd = "0.13"
+lz4_flex = "0.13"
+rbx_xml = "3"
+rbx_reflection_database = "3"
+rbx_reflection = "7"
+rbx_types = "3"
+glam = { version = "0.30", features = ["bytemuck", "serde"] }
+bytemuck = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+flate2 = "1"
+# Exported games' files (game_pack.rs)
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rustc-hash = "2"
+draco-core = { version = "2.3", default-features = false, features = ["decoder", "edgebreaker_valence_decode", "legacy_bitstream_decode"] }
+chrono = { version = "0.4.35", default-features = false, features = ["clock"] }
+renge-account = { path = "../renge-account" }
+renge-materials = { path = "../renge-materials" }
+libc = "0.2"
+# Studio content download (studio_content.rs)
+ureq = "3"
+dirs = "6"
+
+[target.'cfg(windows)'.dependencies]
+# The Recycle Bin (platform.rs); thread CPU time and cycles (bench.rs);
+# unhandled exception crash reports (crash.rs).
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_Memory", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The Finder trash (platform.rs).
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSFileManager", "NSURL", "NSString", "NSError"] }
+
+[build-dependencies]
+flate2 = "1"
+
+[dev-dependencies]
+# mesh.rs's tests encode a mesh (the root crate's dev-dependency).
+draco-core = { version = "2.3", default-features = false, features = ["decoder", "encoder"] }

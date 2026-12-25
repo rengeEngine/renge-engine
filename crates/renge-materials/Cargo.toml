@@ -1,0 +1,11 @@
+[package]
+name = "renge-materials"
+description = "The built-in materials: tileable color, normal, roughness and metalness pictures made by code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

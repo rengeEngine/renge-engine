@@ -1,0 +1,37 @@
+id = "renge.kanagawa-dragon"
+name = "Kanagawa Dragon"
+appearance = "dark"
+
+[colors]
+bg = "#0d0c0c"
+panel = "#181616"
+panel_alt = "#282727"
+panel_dark = "#12120f"
+menu_bar = "#12120f"
+active_tab = "#282727"
+divider = "#393836"
+text = "#c5c9c5"
+text_dim = "#a6a69c"
+accent = "#8ba4b0"
+select = "#8ba4b0"
+select_bg = "#2d4f67"
+hover_bg = "#333232"
+hover_3d = "#a8bbc4"
+faint_bg = "#1e1c1c"
+info = "#8ba4b0"
+warn = "#ff9e3b"
+error = "#e46876"
+success = "#87a987"
+selection_text = "#ffffff"
+device_bar_bg = "#0d0c0c"
+device_pill_bg = "#282727"
+device_pill_open_bg = "#c5c9c5"
+device_chip_bg = "#282727"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

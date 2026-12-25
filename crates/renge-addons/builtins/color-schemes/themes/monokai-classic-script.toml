@@ -1,0 +1,63 @@
+id = "renge.monokai-classic"
+name = "Monokai Classic"
+appearance = "dark"
+
+[tokens]
+plain = "#f8f8f2"
+keyword = { color = "#f92672", bold = true }
+bool_nil = { color = "#ae81ff", bold = true }
+type_keyword = { color = "#f92672", bold = true }
+function_call = "#a6e22e"
+method_call = "#a6e22e"
+property = "#f8f8f2"
+self_var = { color = "#fd971f", italic = true }
+string = "#e6db74"
+string_escape = "#fd971f"
+number = "#ae81ff"
+comment = { color = "#88846f", italic = true }
+operator = "#f92672"
+bracket = "#f8f8f2"
+type_annotation = "#66d9ef"
+global = "#fd971f"
+
+[chrome]
+background = "#272822"
+gutter_bg = "#1f201b"
+gutter_fg = "#88846f"
+gutter_active_fg = "#f8f8f2"
+active_line_bg = "#3a3b3366"
+indent_guide = "#49483e88"
+indent_guide_active = "#a6e22e88"
+bracket_match_bg = "#66d9ef3d"
+search_match_bg = "#66d9ef38"
+search_active_bg = "#fd971f66"
+diag_error_bg = "#f9267228"
+diag_warn_bg = "#fd971f24"
+diff_added = "#a6e22e"
+diff_modified = "#66d9ef"
+diff_removed = "#f92672"
+overview_thumb = "#b8b6a864"
+overview_caret = "#a6e22ed8"
+
+[autocomplete]
+menu_bg = "#1f201b"
+selected_bg = "#49483e"
+primary_text = "#f8f8f2"
+secondary_text = "#b8b6a8"
+selected_text = "#ffffff"
+kind_keyword = "#f92672"
+kind_local = "#f8f8f2"
+kind_function = "#a6e22e"
+kind_method = "#a6e22e"
+kind_property = "#f8f8f2"
+kind_event = "#fd971f"
+kind_service = "#66d9ef"
+kind_class = "#e6db74"
+kind_enum = "#a6e22e"
+kind_enum_item = "#66d9ef"
+kind_instance = "#66d9ef"
+kind_global = "#f92672"
+kind_field = "#f8f8f2"
+kind_type = "#66d9ef"
+kind_plugin = "#f92672"
+kind_snippet = "#a6e22e"

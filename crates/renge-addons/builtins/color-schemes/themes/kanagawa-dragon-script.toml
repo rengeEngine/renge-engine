@@ -1,0 +1,63 @@
+id = "renge.kanagawa-dragon"
+name = "Kanagawa Dragon"
+appearance = "dark"
+
+[tokens]
+plain = "#c5c9c5"
+keyword = { color = "#8992a7", bold = true }
+bool_nil = { color = "#b6927b", bold = true }
+type_keyword = { color = "#8992a7", bold = true }
+function_call = "#8ba4b0"
+method_call = "#8ba4b0"
+property = "#c4b28a"
+self_var = { color = "#c4746e", italic = true }
+string = "#8a9a7b"
+string_escape = "#b6927b"
+number = "#a292a3"
+comment = { color = "#737c73", italic = true }
+operator = "#c4746e"
+bracket = "#9e9b93"
+type_annotation = "#8ea4a2"
+global = "#c4746e"
+
+[chrome]
+background = "#181616"
+gutter_bg = "#12120f"
+gutter_fg = "#737c73"
+gutter_active_fg = "#c5c9c5"
+active_line_bg = "#28272766"
+indent_guide = "#39383688"
+indent_guide_active = "#8ba4b088"
+bracket_match_bg = "#8ba4b03d"
+search_match_bg = "#8ea4a238"
+search_active_bg = "#b6927b66"
+diag_error_bg = "#e4687628"
+diag_warn_bg = "#ff9e3b24"
+diff_added = "#87a987"
+diff_modified = "#8ba4b0"
+diff_removed = "#e46876"
+overview_thumb = "#a6a69c64"
+overview_caret = "#8ba4b0d8"
+
+[autocomplete]
+menu_bg = "#12120f"
+selected_bg = "#2d4f67"
+primary_text = "#c5c9c5"
+secondary_text = "#a6a69c"
+selected_text = "#ffffff"
+kind_keyword = "#8992a7"
+kind_local = "#c5c9c5"
+kind_function = "#8ba4b0"
+kind_method = "#8ba4b0"
+kind_property = "#c4b28a"
+kind_event = "#b6927b"
+kind_service = "#8ea4a2"
+kind_class = "#c4b28a"
+kind_enum = "#8a9a7b"
+kind_enum_item = "#8ea4a2"
+kind_instance = "#8ba4b0"
+kind_global = "#c4746e"
+kind_field = "#c4b28a"
+kind_type = "#8ea4a2"
+kind_plugin = "#a292a3"
+kind_snippet = "#8a9a7b"

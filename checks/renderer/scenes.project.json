@@ -1,0 +1,15 @@
+{
+  "name": "renderer-scenes",
+  "tree": {
+    "$className": "DataModel",
+    "Atmosphere": {
+      "$className": "Lighting",
+      "$properties": { "Technology": "Future", "LightingStyle": "Realistic", "PrioritizeLightingQuality": true }
+    },
+    "ServerCode": { "$className": "ServerScriptService", "$path": "src/Server" },
+    "DefaultPlayer": {
+      "$className": "StarterPlayer",
+      "ClientCode": { "$className": "StarterPlayerScripts", "$path": "src/Client" }
+    }
+  }
+}

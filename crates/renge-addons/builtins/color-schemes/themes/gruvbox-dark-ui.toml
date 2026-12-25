@@ -1,0 +1,37 @@
+id = "renge.gruvbox-dark"
+name = "Gruvbox Dark"
+appearance = "dark"
+
+[colors]
+bg = "#1d2021"
+panel = "#282828"
+panel_alt = "#3c3836"
+panel_dark = "#1d2021"
+menu_bar = "#1d2021"
+active_tab = "#3c3836"
+divider = "#504945"
+text = "#ebdbb2"
+text_dim = "#bdae93"
+accent = "#fabd2f"
+select = "#fe8019"
+select_bg = "#504945"
+hover_bg = "#48433f"
+hover_3d = "#fea052"
+faint_bg = "#2f2e2d"
+info = "#83a598"
+warn = "#fabd2f"
+error = "#fb4934"
+success = "#b8bb26"
+selection_text = "#ffffff"
+device_bar_bg = "#1d2021"
+device_pill_bg = "#3c3836"
+device_pill_open_bg = "#ebdbb2"
+device_chip_bg = "#3c3836"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

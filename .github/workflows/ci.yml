@@ -1,0 +1,222 @@
+name: CI
+
+on:
+  push:
+    # Pushes run on main only: a pull request's branch is tested by its
+    # pull_request run, and a push run on it too would test it twice.
+    # (branches as well as tags: a filter on one alone stops runs for the other)
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Skip full DWARF/PDB debug info on CI test/check builds (cuts Windows/macOS
+  # compile+link times and rust-cache size dramatically).
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # Checks and tests run for branches and pull requests. A v* tag points at a
+  # commit main already tested and built, so its run only publishes those artifacts.
+  check:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install system dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      # Linux checks all targets + runs display-independent glyph check fast (~3 min).
+      - if: runner.os == 'Linux'
+        run: |
+          cargo check --workspace --all-targets --locked
+          cargo test --test ui_glyphs --locked
+      # Windows runs the full workspace test suite directly (avoids double metadata pass).
+      - if: runner.os != 'Linux'
+        run: cargo test --workspace --locked
+
+  # macOS Apple Silicon (fast): runs on every PR and push to main.
+  macos:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    timeout-minutes: 45
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # macOS Intel (slow 3-core VM): runs on main pushes only so PRs aren't blocked ~50 min.
+  macos-intel:
+    if: ${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/') }}
+    timeout-minutes: 60
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  # Renge Engine.app for Apple Silicon and Intel in one (ad-hoc signed, not
+  # notarized), built once on main pushes and reused by the v* tag release job.
+  macos-app:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 35
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - run: tools/macos/bundle.sh --universal
+      - name: Check the bundle
+        run: |
+          lipo -archs "target/macos/Renge Engine.app/Contents/MacOS/renge-engine" | grep -q 'x86_64 arm64'
+          codesign --verify --strict "target/macos/Renge Engine.app"
+          test -f "target/macos/Renge Engine.app/Contents/Resources/api-dump.json"
+          test -d "target/macos/Renge Engine.app/Contents/Resources/plugins"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renge-engine-macos-universal
+          path: target/macos/*.zip
+
+  # Linux x86_64 and ARM64 (built on 22.04 so they run on older glibc) and
+  # Windows x64: the binary, api-dump.json beside it, and the licences.
+  # Built once on main pushes and reused by the v* tag release job.
+  linux-release:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 25
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      - run: cargo build --workspace --release --locked
+      - name: Package
+        run: |
+          tools/linux/package.sh target/release/renge-engine dist/renge-engine-linux-x86_64.tar.gz
+      - name: Verify Linux installation
+        run: python3 tools/linux/test-package.py dist/renge-engine-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renge-engine-linux-x86_64
+          path: dist/*.tar.gz
+
+  linux-arm64-release:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 35
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+      - run: cargo build --workspace --release --locked
+      - name: Package
+        run: |
+          tools/linux/package.sh target/release/renge-engine dist/renge-engine-linux-aarch64.tar.gz
+      - name: Verify Linux ARM64 installation
+        run: python3 tools/linux/test-package.py dist/renge-engine-linux-aarch64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renge-engine-linux-aarch64
+          path: dist/*.tar.gz
+
+  windows-release:
+    if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+    timeout-minutes: 30
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "dist/renge-engine-windows-x64"
+          New-Item -ItemType Directory -Force $d | Out-Null
+          Copy-Item target/release/renge-engine.exe, target/release/renge-player.exe, target/release/steam_api64.dll, api-dump.json, LICENSE, README.md $d
+          Copy-Item tools/windows/install.ps1, tools/windows/install.cmd, tools/windows/uninstall.cmd $d
+          if (Test-Path plugins) { Copy-Item -Recurse plugins "$d\plugins" }
+          Compress-Archive -Path $d -DestinationPath dist/renge-engine-windows-x64.zip
+      - name: Verify Windows installation
+        shell: pwsh
+        run: tools/windows/test-package.ps1 -Archive dist/renge-engine-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renge-engine-windows-x64
+          path: dist/*.zip
+
+  # WebAssembly browser build + self-host scripts (built once on main pushes
+  # and reused by v* tags; ships zero Classic assets — start.sh fetches Studio
+  # content on first run).
+  # A v* tag: reuses the verified build artifacts from the green main CI run
+  # for this exact commit (no duplicate rebuilds), computes SHA-256 sums,
+  # attaches them to the maintainer's drafted release, and publishes it.
+  # This job never creates a release: one made here would be credited to
+  # github-actions instead of its author.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download verified main CI artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          RUN_ID=$(gh run list --workflow ci.yml --branch main --commit "$GITHUB_SHA" --status success --limit 1 --json databaseId -q '.[0].databaseId // empty')
+          if [ -z "$RUN_ID" ]; then
+            echo "::error::No green CI run on main found for $GITHUB_SHA. Wait for CI on main to pass before tagging."
+            exit 1
+          fi
+          echo "Reusing verified release artifacts from main CI run $RUN_ID ($GITHUB_SHA)"
+          mkdir -p stage dist
+          for art in renge-engine-macos-universal renge-engine-linux-x86_64 renge-engine-linux-aarch64 renge-engine-windows-x64; do
+            gh run download "$RUN_ID" -n "$art" -D "stage/$art"
+          done
+          find stage -mindepth 2 -type f -exec mv -t dist/ {} +
+          ls -la dist/
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::No release exists for $GITHUB_REF_NAME. The maintainer drafts it first (gh release create $GITHUB_REF_NAME --draft --title \"renge $GITHUB_REF_NAME\" --notes-file NOTES.md), then this job is re-run."
+            exit 1
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          # A pre-release (vX.Y.Z-alpha.N, drafted with --prerelease by
+          # renge-release) stays one and never becomes "latest", which
+          # the in-app updater reads; a stable release becomes latest.
+          if [ "$(gh release view "$GITHUB_REF_NAME" --json isPrerelease -q .isPrerelease)" = true ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --prerelease --latest=false
+          else
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          fi

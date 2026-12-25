@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Renge Engine
+GenericName=Game Engine
+Comment=Make and export standalone games
+Exec=renge-engine %f
+Icon=renge-engine
+Terminal=false
+Categories=Development;IDE;
+Keywords=game;engine;luau;renge;rengem;
+StartupWMClass=renge-engine
+Actions=demo;
+
+[Desktop Action demo]
+Name=Open demo scene
+Exec=renge-engine --demo

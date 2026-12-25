@@ -1,0 +1,37 @@
+id = "renge.dracula"
+name = "Dracula"
+appearance = "dark"
+
+[colors]
+bg = "#191a21"
+panel = "#282a36"
+panel_alt = "#343746"
+panel_dark = "#21222c"
+menu_bar = "#21222c"
+active_tab = "#343746"
+divider = "#44475a"
+text = "#f8f8f2"
+text_dim = "#bcc0d4"
+accent = "#bd93f9"
+select = "#ff79c6"
+select_bg = "#44475a"
+hover_bg = "#424552"
+hover_3d = "#ff9ad4"
+faint_bg = "#2c2f3c"
+info = "#8be9fd"
+warn = "#ffb86c"
+error = "#ff5555"
+success = "#50fa7b"
+selection_text = "#ffffff"
+device_bar_bg = "#191a21"
+device_pill_bg = "#343746"
+device_pill_open_bg = "#f8f8f2"
+device_chip_bg = "#343746"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

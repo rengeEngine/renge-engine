@@ -1,0 +1,63 @@
+id = "renge.solarized-dark"
+name = "Solarized Dark"
+appearance = "dark"
+
+[tokens]
+plain = "#a0acac"
+keyword = { color = "#859900", bold = true }
+bool_nil = { color = "#cd521f", bold = true }
+type_keyword = { color = "#859900", bold = true }
+function_call = "#268bd2"
+method_call = "#268bd2"
+property = "#93a1a1"
+self_var = { color = "#cd521f", italic = true }
+string = "#2aa198"
+string_escape = "#cd521f"
+number = "#d53e87"
+comment = { color = "#657b83", italic = true }
+operator = "#859900"
+bracket = "#93a1a1"
+type_annotation = "#b58900"
+global = "#df4240"
+
+[chrome]
+background = "#002b36"
+gutter_bg = "#00252f"
+gutter_fg = "#657b83"
+gutter_active_fg = "#c4d0d0"
+active_line_bg = "#07364266"
+indent_guide = "#1c4a5788"
+indent_guide_active = "#268bd288"
+bracket_match_bg = "#268bd23d"
+search_match_bg = "#2aa19838"
+search_active_bg = "#cb4b1666"
+diag_error_bg = "#e8504d28"
+diag_warn_bg = "#d0a01024"
+diff_added = "#9cb000"
+diff_modified = "#268bd2"
+diff_removed = "#e8504d"
+overview_thumb = "#93a1a164"
+overview_caret = "#268bd2d8"
+
+[autocomplete]
+menu_bg = "#00252f"
+selected_bg = "#0e4a5c"
+primary_text = "#c4d0d0"
+secondary_text = "#93a1a1"
+selected_text = "#ffffff"
+kind_keyword = "#859900"
+kind_local = "#c4d0d0"
+kind_function = "#268bd2"
+kind_method = "#268bd2"
+kind_property = "#93a1a1"
+kind_event = "#cd521f"
+kind_service = "#2aa198"
+kind_class = "#b58900"
+kind_enum = "#859900"
+kind_enum_item = "#2aa198"
+kind_instance = "#268bd2"
+kind_global = "#df4240"
+kind_field = "#93a1a1"
+kind_type = "#b58900"
+kind_plugin = "#d53e87"
+kind_snippet = "#859900"

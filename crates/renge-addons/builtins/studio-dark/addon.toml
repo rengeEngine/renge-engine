@@ -1,0 +1,12 @@
+schema = 1
+id = "renge.studio-dark"
+name = "Studio Dark"
+version = "1.0.0"
+author = "Renge"
+description = "Default dark UI and Luau syntax theme modeled after Studio Dark."
+min_renge = "0.8.0"
+platforms = ["desktop", "web"]
+
+[contributes]
+ui_themes = ["themes/studio-dark.toml"]
+script_themes = ["themes/studio-dark-script.toml"]

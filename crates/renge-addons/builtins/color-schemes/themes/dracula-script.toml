@@ -1,0 +1,63 @@
+id = "renge.dracula"
+name = "Dracula"
+appearance = "dark"
+
+[tokens]
+plain = "#f8f8f2"
+keyword = { color = "#ff79c6", bold = true }
+bool_nil = { color = "#bd93f9", bold = true }
+type_keyword = { color = "#ff79c6", bold = true }
+function_call = "#50fa7b"
+method_call = "#50fa7b"
+property = "#f8f8f2"
+self_var = { color = "#ffb86c", italic = true }
+string = "#f1fa8c"
+string_escape = "#ffb86c"
+number = "#bd93f9"
+comment = { color = "#6272a4", italic = true }
+operator = "#ff79c6"
+bracket = "#f8f8f2"
+type_annotation = "#8be9fd"
+global = "#ff5555"
+
+[chrome]
+background = "#282a36"
+gutter_bg = "#21222c"
+gutter_fg = "#6272a4"
+gutter_active_fg = "#f8f8f2"
+active_line_bg = "#34374666"
+indent_guide = "#44475a88"
+indent_guide_active = "#bd93f988"
+bracket_match_bg = "#8be9fd3d"
+search_match_bg = "#8be9fd38"
+search_active_bg = "#ffb86c66"
+diag_error_bg = "#ff555528"
+diag_warn_bg = "#ffb86c24"
+diff_added = "#50fa7b"
+diff_modified = "#8be9fd"
+diff_removed = "#ff5555"
+overview_thumb = "#bcc0d464"
+overview_caret = "#bd93f9d8"
+
+[autocomplete]
+menu_bg = "#21222c"
+selected_bg = "#44475a"
+primary_text = "#f8f8f2"
+secondary_text = "#bcc0d4"
+selected_text = "#ffffff"
+kind_keyword = "#ff79c6"
+kind_local = "#f8f8f2"
+kind_function = "#50fa7b"
+kind_method = "#50fa7b"
+kind_property = "#f8f8f2"
+kind_event = "#ffb86c"
+kind_service = "#8be9fd"
+kind_class = "#f1fa8c"
+kind_enum = "#50fa7b"
+kind_enum_item = "#8be9fd"
+kind_instance = "#8be9fd"
+kind_global = "#ff5555"
+kind_field = "#f8f8f2"
+kind_type = "#8be9fd"
+kind_plugin = "#ff79c6"
+kind_snippet = "#50fa7b"

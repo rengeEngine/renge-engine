@@ -1,0 +1,37 @@
+id = "renge.kanagawa-wave"
+name = "Kanagawa Wave"
+appearance = "dark"
+
+[colors]
+bg = "#16161d"
+panel = "#1f1f28"
+panel_alt = "#2a2a37"
+panel_dark = "#181820"
+menu_bar = "#181820"
+active_tab = "#2a2a37"
+divider = "#363646"
+text = "#dcd7ba"
+text_dim = "#a6a28b"
+accent = "#7e9cd8"
+select = "#7e9cd8"
+select_bg = "#2d4f67"
+hover_bg = "#363640"
+hover_3d = "#9eb5e2"
+faint_bg = "#23232d"
+info = "#7fb4ca"
+warn = "#ff9e3b"
+error = "#e82424"
+success = "#98bb6c"
+selection_text = "#ffffff"
+device_bar_bg = "#16161d"
+device_pill_bg = "#2a2a37"
+device_pill_open_bg = "#dcd7ba"
+device_chip_bg = "#2a2a37"
+
+[metrics]
+corner_radius_window = 4
+corner_radius_widget = 3
+item_spacing = [6.0, 4.0]
+button_padding = [6.0, 2.0]
+tab_bar_height = 24.0
+dock_separator_width = 2.0

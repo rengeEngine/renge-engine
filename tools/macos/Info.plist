@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Renge Engine</string>
+	<key>CFBundleExecutable</key>
+	<string>renge-engine</string>
+	<key>CFBundleIconFile</key>
+	<string>renge</string>
+	<key>CFBundleIdentifier</key>
+	<string>engine.renge.editor</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Renge Engine</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<!-- macOS asks with this the first time a player turns their
+	     microphone on in a game with voice chat. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Voice chat in games uses the microphone while you have it turned on.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>GPL-3.0-only. A modified version of rustudio.</string>
+	<!-- Places and models open in renge from Finder ("Open With"); an
+	     installed Studio stays the default (Alternate rank). -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Place</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.Classic.ClassicStudio-document</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Model</string>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>engine.renge.model</string>
+			</array>
+		</dict>
+	</array>
+	<!-- Studio's own place type (the same identifier, so either
+	     declaration describes the same files). -->
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.Classic.ClassicStudio-document</string>
+			<key>UTTypeDescription</key>
+			<string>Place</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>renge</string>
+					<string>rengex</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>engine.renge.model</string>
+			<key>UTTypeDescription</key>
+			<string>Model</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>rengem</string>
+					<string>rengemx</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+</dict>
+</plist>

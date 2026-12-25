@@ -1,0 +1,63 @@
+id = "renge.catppuccin-latte"
+name = "Catppuccin Latte"
+appearance = "light"
+
+[tokens]
+plain = "#383a4d"
+keyword = { color = "#8839ef", bold = true }
+bool_nil = { color = "#d55409", bold = true }
+type_keyword = { color = "#8839ef", bold = true }
+function_call = "#1e66f5"
+method_call = "#1e66f5"
+property = "#6477df"
+self_var = { color = "#d20f39", italic = true }
+string = "#3b9328"
+string_escape = "#d55409"
+number = "#d55409"
+comment = { color = "#7c7f93", italic = true }
+operator = "#038bc0"
+bracket = "#7c7f93"
+type_annotation = "#b27217"
+global = "#d20f39"
+
+[chrome]
+background = "#eff1f5"
+gutter_bg = "#e6e9ef"
+gutter_fg = "#7c7f93"
+gutter_active_fg = "#383a4d"
+active_line_bg = "#ccd0da66"
+indent_guide = "#bcc0cc88"
+indent_guide_active = "#1e66f588"
+bracket_match_bg = "#1e66f53d"
+search_match_bg = "#17929938"
+search_active_bg = "#fe640b66"
+diag_error_bg = "#d20f3928"
+diag_warn_bg = "#a96c1624"
+diff_added = "#388d26"
+diff_modified = "#1e66f5"
+diff_removed = "#d20f39"
+overview_thumb = "#5c5f7764"
+overview_caret = "#1e66f5d8"
+
+[autocomplete]
+menu_bg = "#e6e9ef"
+selected_bg = "#d5c9f2"
+primary_text = "#383a4d"
+secondary_text = "#5c5f77"
+selected_text = "#101010"
+kind_keyword = "#8839ef"
+kind_local = "#383a4d"
+kind_function = "#1e66f5"
+kind_method = "#1e66f5"
+kind_property = "#6477df"
+kind_event = "#d55409"
+kind_service = "#168c93"
+kind_class = "#b27217"
+kind_enum = "#3b9328"
+kind_enum_item = "#168c93"
+kind_instance = "#1e66f5"
+kind_global = "#d20f39"
+kind_field = "#6477df"
+kind_type = "#b27217"
+kind_plugin = "#bb5ea2"
+kind_snippet = "#3b9328"
