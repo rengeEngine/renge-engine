@@ -459,9 +459,6 @@ impl MeshProof {
         if p.mesh_pending.contains_key(&r) {
             return false;
         }
-        let Some(sv) = p.studio.as_ref() else {
-            return false;
-        };
         let Some(pb) = p.parts.get(&r) else {
             return false;
         };
@@ -500,7 +497,7 @@ impl MeshProof {
             return false;
         }
         if asm.parts.len() == 1 {
-            sv.bodies.studio_mass.get(&asm.body) == Some(&self.mass)
+            p.stepping.mass.get(&asm.body) == Some(&self.mass)
         } else {
             let mp = c.mass_properties();
             if self.massless && r != asm.root {
@@ -1412,10 +1409,10 @@ impl ClientSim {
                 }
             }
             let mut now: HashSet<Ref> = HashSet::default();
-            // RENGE_SOLVER=studio: the player's character meets the client's bodies
-            // in the server's world, through their stand-ins (physics_client_link.rs);
-            // here it would push them a second time. Under rapier its parts come in.
-            let link = server.studio.is_some() && server.link.player.is_some() && !super::client_link::off();
+            // The player's character meets the client's bodies in the server's world,
+            // through their stand-ins (physics_client_link.rs); here it would push
+            // them a second time.
+            let link = server.link.player.is_some() && !super::client_link::off();
             let player_part = |s: &Ref| {
                 link && server.hums.of_part.get(s).and_then(|m| server.hums.by_model.get(m)).map(|h| h.body) == server.link.player
             };
@@ -1536,10 +1533,6 @@ mod tests {
         let mut p = Physics::new(&mut doc);
         let mut map: renge_core::RefMap = [(r, r)].into_iter().collect();
         let eligible = |p: &Physics, d: &Document| p.remote_members(r, d, &map).is_some();
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            assert!(!eligible(&p, &doc));
-            return;
-        }
         // File-backed box, then an explicit matching CollisionFidelity.
         let proof = MeshProof::read(&doc, r).unwrap();
         assert!(eligible(&p, &doc));
@@ -1594,9 +1587,6 @@ mod tests {
     fn network_ownership_convex_mesh_part_standalone_and_welded_checks_bounds_and_mass() {
         use rbx_dom_weak::types::{Enum, Vector3};
         use crate::physics_mesh::{build_physical_config, FIDELITY_BOX, FIDELITY_HULL};
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         let mut doc = Document::new_place();
         let ws = doc.workspace().unwrap();
         let (a, b, c, d) = (
@@ -1710,9 +1700,6 @@ mod tests {
 
     #[test]
     fn network_ownership_guest_velocity_write_survives_idle_boundary() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         let scene = || {
             let mut d = Document::new_place();
             let ws = d.workspace().unwrap();
@@ -2296,7 +2283,7 @@ mod tests {
         for _ in 0..10 {
             p.step(&mut doc, 1.0 / 60.0);
         }
-        let (xf_after, v_after, w_after) = p.humanoid_root_shown(model).unwrap();
+        let (xf_after, v_after, w_after) = p.humanoid_root(model).unwrap();
         assert!((xf_after.pos - pose0.pos).length() < 1e-4, "remote-owned body must stay kinematic: {xf_after:?}");
         assert!((v_after - Vec3::new(20.0, 0.0, 0.0)).length() < 1e-4, "replicated linvel must be preserved: {v_after:?}");
         assert!((w_after - Vec3::new(0.0, 1.5, 0.0)).length() < 1e-4, "replicated angvel must be preserved: {w_after:?}");
@@ -2310,7 +2297,7 @@ mod tests {
             touches_swept.iter().any(|&(_, b)| b == kill_wall),
             "swept sub_positions must detect thin KillWall: {touches_swept:?}"
         );
-        assert!((p.humanoid_root_shown(model).unwrap().0.pos - pose1.pos).length() < 1e-4);
+        assert!((p.humanoid_root(model).unwrap().0.pos - pose1.pos).length() < 1e-4);
     }
 
     #[test]

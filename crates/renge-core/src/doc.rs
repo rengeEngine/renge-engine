@@ -106,7 +106,7 @@ pub enum Reader {
     Anim = 13,
     /// GUI boxes scripts listen to (runtime_ext::fire_layout_changes).
     Layout = 14,
-    /// The studio solver's connector descriptions (physics_joints.rs studio_constraints).
+    /// The constraints' descriptions (physics_joints.rs).
     SolverJoints = 15,
     /// Parts inside drawn ViewportFrames (scene.rs `Scene::viewport_frames`).
     VfScene = 16,

@@ -17,7 +17,7 @@ use crate::dynamics::{
 };
 use parry::math::SIMD_WIDTH;
 
-use super::{GroupJointRanges, JOINT_BATCH, LAYOUT_REF_WORKERS, StagedIslandSolver};
+use super::{GroupJointRanges, StagedIslandSolver};
 
 impl StagedIslandSolver {
     /// Staged joint init: joints are colored (same-color = body-disjoint); within each parallel
@@ -51,7 +51,7 @@ impl StagedIslandSolver {
             && self.prev_staged_active_set_epoch == active_set_epoch
             && self.prev_staged_assembly_epoch == joint_assembly_epoch
             && self.prev_staged_joint_indices == joint_indices
-            && self.staged_joint_colors_still_free(impulse_joints, contact_color_masks);
+            && self.contact_colors_unchanged(impulse_joints, contact_color_masks);
 
         if reusable {
             // Recycled coloring/chunk layout/builders: only the warm-start seeds (last step's
@@ -122,8 +122,6 @@ impl StagedIslandSolver {
             self.joint_overflow_workspace.clear();
             self.staged_group_joint_layout.clear();
 
-            // Calibrated for LAYOUT_REF_WORKERS, NOT the pool size (see that constant's docs).
-            let min_color_joints = JOINT_BATCH * LAYOUT_REF_WORKERS / 2;
             let num_groups = self.groups.len();
 
             // Slot -> group-index table; a joint's group is the max group index over its awake
@@ -168,7 +166,7 @@ impl StagedIslandSolver {
                         continue;
                     }
                     // Color 128 is the "couldn't color" bucket: always serial.
-                    if color_bit < 128 && subset.len() >= min_color_joints {
+                    if color_bit < 128 {
                         parallel_by_group[gi].push((color_bit, subset.clone()));
                     } else {
                         scalar_by_group[gi].extend_from_slice(subset);
@@ -314,6 +312,10 @@ impl StagedIslandSolver {
         self.prev_staged_joint_indices.clear();
         self.prev_staged_joint_indices
             .extend_from_slice(joint_indices);
+        self.prev_staged_contact_colors.clear();
+        self.prev_staged_contact_colors.extend(joint_indices.iter().map(|i| {
+            joint_contact_colors(&impulse_joints[*i].weight, contact_color_masks)
+        }));
         self.prev_staged_group_bodies.clear();
         self.prev_staged_group_bodies
             .extend(self.groups.iter().map(|g| g.bodies.clone()));
@@ -344,9 +346,6 @@ impl StagedIslandSolver {
         self.joint_chunk_rows.clear();
         self.joint_overflow_workspace.clear();
 
-        // Calibrated for LAYOUT_REF_WORKERS, NOT the pool size (see that constant's docs).
-        let min_color_joints = JOINT_BATCH * LAYOUT_REF_WORKERS / 2;
-
         // Pass 1 (SIMD): parallel colors -> SIMD chunk lanes, cut at row-signature boundaries
         // (stable sort keeps in-color order deterministic); ineligible joints fall back to the
         // scalar overflow. Without SIMD, parallel colors keep per-color ranges of scalar
@@ -356,7 +355,7 @@ impl StagedIslandSolver {
             let color = self.joint_colors.group(color_id);
             let color_bit = self.joint_colors.group_color(color_id);
             // Color 128 is the "couldn't color" bucket: always serial overflow.
-            let parallel = color_bit < 128 && color.len() >= min_color_joints;
+            let parallel = color_bit < 128;
             if !parallel {
                 self.joint_overflow_workspace.extend_from_slice(color);
                 continue;
@@ -504,26 +503,17 @@ impl StagedIslandSolver {
         });
     }
 
-    /// `true` if every joint of the cached assembly still holds a real color that this
-    /// step's contact colors leave free on both of its bodies.
-    fn staged_joint_colors_still_free(
+    /// (renge) `true` if the contact colors on the bodies of every joint of the cached assembly
+    /// are those its colors were picked for. Upstream asked whether the joints' colors were
+    /// still free, so a contact that came and went left its mark on their order.
+    fn contact_colors_unchanged(
         &self,
         impulse_joints: &[JointGraphEdge],
         contact_color_masks: &[u128],
     ) -> bool {
-        for joint_i in &self.prev_staged_joint_indices {
-            let joint = &impulse_joints[*joint_i].weight;
-            if joint.solver_color >= 128 {
-                return false;
-            }
-            let bit = 1u128 << joint.solver_color;
-            for h in [joint.body1, joint.body2] {
-                if body_contact_color_mask(contact_color_masks, h) & bit != 0 {
-                    return false;
-                }
-            }
-        }
-        true
+        self.prev_staged_joint_indices.iter().zip(&self.prev_staged_contact_colors).all(|(i, old)| {
+            joint_contact_colors(&impulse_joints[*i].weight, contact_color_masks) == *old
+        })
     }
 
     /// The generic (multibody-related) joint constraints are rebuilt every
@@ -549,6 +539,10 @@ impl StagedIslandSolver {
             &mut j_id,
         );
     }
+}
+
+fn joint_contact_colors(joint: &crate::dynamics::ImpulseJoint, masks: &[u128]) -> u128 {
+    body_contact_color_mask(masks, joint.body1) | body_contact_color_mask(masks, joint.body2)
 }
 
 /// The persistent-contact-color mask of a rigid-body (empty for bodies out of

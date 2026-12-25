@@ -1,5 +1,4 @@
-//! RENGE_SOLVER=studio: the player's character and the client's own loose parts
-//! (round HANG, Studio observations).
+//! The player's character and the client's own loose parts.
 //!
 //! A LocalScript that clones a part, destroys the original and unanchors the clone
 //! makes a part only the client has (client-side object scripts: a rope
@@ -35,8 +34,6 @@
 //!   its character and simulates it in the client's world, where those parts are;
 //!   the server never has them, so its bodies and NPCs pass through the copies and
 //!   their queries skip them (`hides_from`).
-//!
-//! The rapier path keeps its old behaviour (none of this runs there).
 use super::*;
 use rapier3d::geometry::BoundingVolume;
 
@@ -50,7 +47,7 @@ fn debug() -> bool {
 }
 
 /// RENGE_NO_CLIENT_LINK=1 or the renge option: off (A/B and perf
-/// checks; the studio path as before).
+/// checks).
 pub fn off() -> bool {
     !renge_core::renge_settings::client_link()
 }
@@ -89,7 +86,7 @@ struct Proxy {
 }
 
 /// Serializable collider shape for syncing client-local stand-in colliders
-/// across `LocalTransport` / QUIC to the host's Studio solver (`ClientLinkSync`).
+/// across `LocalTransport` / QUIC to the host's world (`ClientLinkSync`).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum LinkShape {
     Cuboid([f32; 3]),
@@ -264,7 +261,7 @@ pub struct RemoteLinkProxy {
 }
 
 /// Complete diff-gated snapshot of a guest's client-local colliders and
-/// hidden/non-collidable/locally-moved replicated parts for the host's Studio solver.
+/// hidden/non-collidable/locally-moved replicated parts for the host's world.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClientLinkSync {
     pub hidden: Vec<Ref>,
@@ -343,13 +340,6 @@ pub struct Link {
 }
 
 impl Link {
-    /// The stand-in bodies.
-    pub(super) fn proxy_bodies(&self) -> impl Iterator<Item = rp::RigidBodyHandle> + '_ {
-        self.proxies
-            .values()
-            .map(|p| p.body)
-            .chain(self.remote_proxies.values().map(|p| p.body))
-    }
 
     /// A new world (`Physics::reconcile`): the stand-ins and fixed copies were
     /// the old world's bodies and colliders, whose handles the new one hands
@@ -562,7 +552,7 @@ impl Physics {
     /// A replicated part whose CanCollide the client changed: off on the client while
     /// the server's collides → the player's character passes through it (`nocollide`);
     /// the same on both sides again (the client turned it back on, or the server's
-    /// value replicated over it) → it meets it again. (Studio path only.)
+    /// value replicated over it) → it meets it again.
     pub(super) fn link_note_collide(&mut self, server: &Document, client: &Document, c: Ref, s: Ref) {
         let off = |d: &Document, r: Ref| matches!(d.prop(r, "CanCollide"), Some(Variant::Bool(false)));
         if self.parts.contains_key(&s) && off(client, c) && !off(server, s) {
@@ -574,7 +564,7 @@ impl Physics {
 
     /// The replicated parts under `trees` (client refs whose parent changed, or every
     /// replicated part) that the client has out of its Workspace now: hidden from the
-    /// player's character; back in, shown again. (Studio path only.)
+    /// player's character; back in, shown again.
     pub(super) fn link_note_trees(&mut self, server: &Document, client: &Document, c2s: &renge_core::RefMap, trees: &[Ref], all: bool) {
         let ws = client.workspace();
         let inside = |c: Ref| ws.is_some_and(|w| client.dom.get_by_ref(c).is_some() && client.is_ancestor(w, c));
@@ -608,10 +598,10 @@ impl Physics {
         }
     }
 
-    /// Once a frame before the character's step (studio path): the stand-ins of the
+    /// Once a frame before the character's step: the stand-ins of the
     /// client's own bodies near the player's character, where and how fast those are.
     pub fn link_client_bodies(&mut self, cs: &mut client::ClientSim, c2s: &renge_core::RefMap, player_model: Option<Ref>) {
-        if self.studio.is_none() || off() {
+        if off() {
             return;
         }
         let player = player_model.and_then(|m| self.hums.by_model.get(&m)).map(|h| h.body);
@@ -693,10 +683,6 @@ impl Physics {
                 p.pred_w = Vec3::ZERO;
                 let body = p.body;
                 let cols = p.colliders.clone();
-                // (Solved on every tick, as the character it touches.)
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.set_level_request(body, 3, 1);
-                }
                 if let Some(pb) = self.world.bodies.get_mut(body) {
                     pb.set_position(pose, true);
                     pb.set_linvel(rv(v), true);
@@ -838,11 +824,8 @@ impl Physics {
         } else {
             rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR
         };
-        copy = copy.active_hooks(hooks);
+        copy = copy.active_hooks(hooks | stepping::mixing_hooks(c.user_data));
         let gc = self.world.insert_collider(copy, None);
-        if let Some(sv) = self.studio.as_mut() {
-            sv.note_collider(gc, r, c.shape());
-        }
         self.register_collider(gc, r);
         self.link.proxy_colliders.insert(gc);
         self.link.friction.insert(r, (c.friction(), hum_body::weights_of(c).0));
@@ -896,25 +879,11 @@ impl Physics {
                 .collision_groups(c.collision_groups())
                 .user_data(c.user_data)
                 .density(0.0)
-                .active_hooks(rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR);
+                .active_hooks(rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR | stepping::mixing_hooks(c.user_data));
             let gc = self.world.insert_collider(copy, Some(body));
-            if let Some(sv) = self.studio.as_mut() {
-                sv.note_collider(gc, *r, c.shape());
-            }
             self.register_collider(gc, *r);
             self.link.proxy_colliders.insert(gc);
             colliders.push(gc);
-        }
-        // The client world's records of the body (its mass record, its box).
-        if let (Some(sv), Some(csv)) = (self.studio.as_mut(), cp.studio.as_ref()) {
-            let (m, bx, len) = csv.body_notes(cb);
-            sv.note_mass(body, m);
-            if let Some((lo, hi)) = bx {
-                sv.note_box(body, lo, hi);
-            }
-            if let Some(l) = len {
-                sv.note_char_len(body, l);
-            }
         }
         for r in &parts {
             self.link.part_body.insert(*r, body);
@@ -937,9 +906,6 @@ impl Physics {
             self.link.friction.remove(r);
             self.link.remote_collider_materials.remove(r);
         }
-        if let Some(sv) = self.studio.as_mut() {
-            sv.note_mass(p.body, None);
-        }
         self.world.remove_body(p.body);
         self.dyn_version += 1;
     }
@@ -953,8 +919,7 @@ impl Physics {
             let dv = gv(b.linvel()) - p.v0 - p.pred_v;
             let dw = gv(b.angvel()) - p.w0 - p.pred_w;
             if debug() {
-                let lvl = self.studio.as_ref().map(|sv| sv.next_solve(p.body));
-                eprintln!("LINKKICK step={} lvl={lvl:?} v0={:?} dv={dv:?} dw={dw:?} pos={:?}", self.steps, p.v0, b.translation());
+                eprintln!("LINKKICK step={} v0={:?} dv={dv:?} dw={dw:?} pos={:?}", self.steps, p.v0, b.translation());
             }
             if dv.length_squared() > 1e-12 || dw.length_squared() > 1e-12 {
                 out.push((*cb, dv, dw));
@@ -970,7 +935,6 @@ impl Physics {
         if self.link.proxies.is_empty() {
             return;
         }
-        let studio = self.studio.as_deref();
         for p in self.link.proxies.values_mut() {
             if p.force == Vec3::ZERO && p.torque == Vec3::ZERO {
                 continue;
@@ -978,7 +942,7 @@ impl Physics {
             let Some(b) = self.world.bodies.get_mut(p.body) else { continue };
             b.add_force(rv(p.force), true);
             b.add_torque(rv(p.torque), true);
-            let (m, inv, _) = solver_mass(studio, p.body, b);
+            let (m, inv) = (b.mass(), hum_body::world_inv_inertia(b));
             if m > 0.0 {
                 p.pred_v += p.force / m * h;
             }
@@ -993,15 +957,12 @@ impl Physics {
         if dt <= 0.0 {
             return;
         }
-        let studio = self.studio.as_deref();
         for (cb, dv, dw) in motion {
             let Some(p) = self.link.proxies.get_mut(cb) else { continue };
             let Some(b) = self.world.bodies.get(p.body) else { continue };
-            let (m, _, _) = solver_mass(studio, p.body, b);
-            p.force = *dv * m / dt;
-            // Only the linear part goes over: the solver turns a torque into spin through
-            // its geometric-stiffness inertia and angular damping (step.rs
-            // `free_velocity`), which no prediction here matches, and the miss came back
+            p.force = *dv * b.mass() / dt;
+            // Only the linear part goes over: a torque's spin depends on how the body turns
+            // meanwhile, which no prediction here matches, and the miss came back
             // as next frame's kick: a thin light part (small nails, 0.85×0.05×0.05,
             // 0.02 mass) spun up without bound beside the character (10¹⁸ rad/s, flung
             // 10⁵ studs). The stand-in takes the body's spin anew every frame; between, it
@@ -1025,14 +986,14 @@ impl Physics {
 
     /// Applies a guest's serialized `ClientLinkSync` (hidden/non-collidable/
     /// locally-moved replicated parts + client-local anchored and dynamic
-    /// stand-ins) on the Studio solver path.
+    /// stand-ins).
     pub fn apply_remote_client_link(
         &mut self,
         server: &Document,
         c2s: &renge_core::RefMap,
         sync: &ClientLinkSync,
     ) {
-        if self.studio.is_none() || off() {
+        if off() {
             return;
         }
         self.link.remote_hidden.clear();
@@ -1185,11 +1146,8 @@ impl Physics {
             } else {
                 rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR
             };
-            cb = cb.active_hooks(hooks);
+            cb = cb.active_hooks(hooks | stepping::mixing_hooks(ud));
             let gc = self.world.insert_collider(cb, None);
-            if let Some(sv) = self.studio.as_mut() {
-                sv.note_collider(gc, spec.part, shared.as_ref());
-            }
             self.register_collider(gc, spec.part);
             self.link.proxy_colliders.insert(gc);
             if let Some(c) = self.world.colliders.get(gc) {
@@ -1247,9 +1205,6 @@ impl Physics {
             let body = p.body;
             let cols = p.colliders.clone();
             let p_pose = pose(&spec.pose.orthonormalized());
-            if let Some(sv) = self.studio.as_mut() {
-                sv.set_level_request(body, 3, 1);
-            }
             if let Some(pb) = self.world.bodies.get_mut(body) {
                 pb.set_position(p_pose, true);
                 pb.set_linvel(rv(v), true);
@@ -1325,11 +1280,8 @@ impl Physics {
                 .collision_groups(groups)
                 .user_data(ud)
                 .density(0.0)
-                .active_hooks(rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR);
+                .active_hooks(rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR | stepping::mixing_hooks(ud));
             let gc = self.world.insert_collider(copy, Some(body));
-            if let Some(sv) = self.studio.as_mut() {
-                sv.note_collider(gc, cspec.part, shared.as_ref());
-            }
             self.register_collider(gc, cspec.part);
             self.link.proxy_colliders.insert(gc);
             colliders.push(gc);
@@ -1358,9 +1310,6 @@ impl Physics {
             self.link.part_body.remove(r);
             self.link.friction.remove(r);
             self.link.remote_collider_materials.remove(r);
-        }
-        if let Some(sv) = self.studio.as_mut() {
-            sv.note_mass(p.body, None);
         }
         self.world.remove_body(p.body);
         self.dyn_version += 1;
@@ -1418,26 +1367,6 @@ impl Physics {
     }
 }
 
-/// The mass, world inverse inertia and world inertia a stand-in is integrated with: the
-/// solver's record (note_mass, the client body's Studio mass, solver/body.rs `gather`:
-/// Iw⁻¹ = R·I⁻¹·Rᵀ) where it has one, else rapier's. The force and torque that carry the
-/// client world's motion over, and the motion they are predicted to cause, must use the
-/// one the solver integrates with: with rapier's, a thin light part (small nails,
-/// 0.85×0.05×0.05, 0.02 mass) got back a kick of (I_studio⁻¹·I_rapier − 1)·Δω every frame
-/// and spun up without bound beside the character (10¹⁸ rad/s, flung 10⁵ studs).
-fn solver_mass(studio: Option<&crate::solver::StudioSolver>, h: rp::RigidBodyHandle, b: &rp::RigidBody) -> (f32, Mat3, Mat3) {
-    if let Some(sm) = studio.and_then(|sv| sv.body_notes(h).0) {
-        let i = sm.inertia();
-        if sm.mass > 0.0 && i.determinant().is_finite() && i.determinant().abs() > 1e-20 {
-            let r = Mat3::from_quat(glam::Quat::from_xyzw(b.rotation().x, b.rotation().y, b.rotation().z, b.rotation().w));
-            return (sm.mass, r * i.inverse() * r.transpose(), r * i * r.transpose());
-        }
-    }
-    let inv = hum_body::world_inv_inertia(b);
-    let i = if inv.determinant().abs() > 1e-12 { inv.inverse() } else { Mat3::ZERO };
-    (b.mass(), inv, i)
-}
-
 impl client::ClientSim {
     /// The character's push on the client's own bodies (`Physics::link_kicks`);
     /// `linked`: every body with a stand-in (their velocities after the kick are
@@ -1475,7 +1404,7 @@ impl client::ClientSim {
     }
 
     /// Extracts client-local anchored and dynamic colliders near the player's
-    /// character (for `ToHost::ClientLinkSync` on the Studio solver path).
+    /// character (for `ToHost::ClientLinkSync`).
     pub fn extract_remote_link(
         &mut self,
         cd: &Document,

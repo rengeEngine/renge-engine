@@ -1,5 +1,5 @@
-//! Physics for renge: rapier rigid bodies and collision, the Studio solver
-//! port, shape queries and humanoid physics. Plain data in, plain data out: no
+//! Physics for renge: rapier rigid bodies and collision, IKControl,
+//! shape queries and humanoid physics. Plain data in, plain data out: no
 //! egui, wgpu, mlua or renderer dependencies.
 //! `cargo test -p renge-physics` builds without the editor.
 //!
@@ -17,5 +17,3 @@ pub mod physics;
 pub mod physics_mesh;
 pub mod query_shapes;
 pub mod solver;
-pub mod solver_ticks;
-pub mod throttle;

@@ -144,7 +144,7 @@ fn assign_pair_solver_color(
     if color >= 128 {
         // The color space of at least one body is saturated.
         pair.solver_color = SOLVER_COLOR_OVERFLOW;
-        pair.solver_color_bodies = [u32::MAX; 2];
+        pair.solver_color_bodies = bodies; // (renge) kept for the next coloring
         return;
     }
 
@@ -439,6 +439,9 @@ pub struct NarrowPhase {
     /// Entries are `(edge id, packed body infos)`, see [`pack_color_body_info`].
     #[cfg_attr(feature = "serde-serialize", serde(skip))]
     solver_color_todo: Vec<(u32, u32, u32)>,
+    /// (renge) A pair began or stopped touching: the colors are given out again.
+    #[cfg_attr(feature = "serde-serialize", serde(skip))]
+    solver_recolor: bool,
     /// The self contact detection of the soft collision meshes (by collider), rebuilt by
     /// every update for the awake bodies (see `soft_contacts`).
     #[cfg_attr(feature = "serde-serialize", serde(skip))]
@@ -494,6 +497,7 @@ impl NarrowPhase {
             force_event_flagged: Vec::new(),
             force_list_valid: false,
             solver_color_todo: Vec::new(),
+            solver_recolor: false,
             soft_self: Default::default(),
         }
     }

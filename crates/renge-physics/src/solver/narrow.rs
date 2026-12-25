@@ -12,7 +12,6 @@
 //! then the position (`Frame::m[9..12]`).
 
 use glam::{Quat, Vec3};
-use rapier3d::prelude as rp;
 
 /// Geometry classes (GEOM §1.1, Studio).
 pub const CLASS_BALL: u8 = 1;
@@ -121,102 +120,6 @@ pub struct Shape {
     pub f: Frame,
 }
 
-/// The part's CFrame as Studio's narrow phase reads it (prim). For a body with
-/// Studio's own pose (STEP §4.2 [L2]) the rotation is the body's f32 matrix (the
-/// write-back Studio copies R into the part CFrame) and the position
-/// the one written to rapier; a collider offset in its body (welded parts) is composed
-/// with Studio / the packed A·v (the weld chain's own order is not read). Else
-/// rapier's quaternion pose.
-pub fn part_frame(co: &rp::Collider, bodies: &super::body::BodySet) -> Frame {
-    use super::body::{flag, m3};
-    if let Some(s) = co.parent().map(|h| bodies.slot(h)).filter(|&s| s != super::body::NONE) {
-        let s = s as usize;
-        if bodies.flags[s] & flag::STUDIO_POSE != 0 {
-            let r = m3::from_glam(&bodies.mat[s]);
-            let p = bodies.pos[s];
-            let (r, p) = match co.position_wrt_parent() {
-                Some(l) if l.rotation != rp::Rotation::IDENTITY || l.translation != rp::Vector::ZERO => {
-                    let lr = m3::from_glam(&glam::Mat3::from_quat(super::body::q(l.rotation)));
-                    (m3::mul(&r, &lr), m3::mul_vec(&r, super::body::v(l.translation)) + p)
-                }
-                _ => (r, p),
-            };
-            return Frame { m: [r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], p.x, p.y, p.z] };
-        }
-    }
-    let pose = co.position();
-    Frame::from_pose(super::body::q(pose.rotation), super::body::v(pose.translation))
-}
-
-/// The part shape behind a collider made by physics.rs `collider` (cuboid, ball, or
-/// the wedge / corner-wedge hulls — the same vertex tables as GEOM §3.1); None for
-/// everything else (cylinders, meshes, unions, terrain → parry).
-pub fn shape_of(co: &rp::Collider, bodies: &super::body::BodySet) -> Option<Shape> {
-    let f = part_frame(co, bodies);
-    shape_parts(co.shape()).map(|(class, mesh, size, radius)| Shape { class, mesh, size, h: clamp_half(size), radius, f })
-}
-
-/// Whether narrow.rs makes the contacts of a pair of these two shapes (`shape_of` +
-/// `handles`, without a frame): the rapier hook that skips parry's manifolds for them.
-pub fn handles_shapes(a: &dyn rp::Shape, b: &dyn rp::Shape) -> bool {
-    match (shape_parts(a), shape_parts(b)) {
-        (Some(x), Some(y)) => x.0 <= CLASS_POLY && y.0 <= CLASS_POLY,
-        _ => false,
-    }
-}
-
-/// The class `handles_shapes` tests (0 = not narrow.rs's), for the per-collider cache.
-pub fn handled_class(a: &dyn rp::Shape) -> u8 {
-    shape_parts(a).map_or(0, |x| if x.0 <= CLASS_POLY { x.0 } else { 0 })
-}
-
-/// (class, mesh, size, ball radius) of a part shape; None for shapes narrow.rs does not know.
-fn shape_parts(sh: &dyn rp::Shape) -> Option<(u8, u8, Vec3, f32)> {
-    if let Some(c) = sh.as_cuboid() {
-        let size = super::body::v(c.half_extents) * 2.0;
-        return Some((CLASS_BLOCK, MESH_BLOCK, size, 0.0));
-    }
-    if let Some(b) = sh.as_ball() {
-        let size = Vec3::splat(b.radius * 2.0);
-        return Some((CLASS_BALL, MESH_BLOCK, size, b.radius));
-    }
-    let poly = sh.as_convex_polyhedron()?;
-    let pts = poly.points();
-    let (mut lo, mut hi) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
-    for p in pts {
-        let p = super::body::v(*p);
-        lo = lo.min(p);
-        hi = hi.max(p);
-    }
-    let size = hi - lo;
-    let mid = (hi + lo) * 0.5;
-    if mid.abs().max_element() > 1e-4 * size.max_element().max(1.0) {
-        return None;
-    }
-    let sign = |p: Vec3| -> [i8; 3] { [if p.x > 0.0 { 1 } else { -1 }, if p.y > 0.0 { 1 } else { -1 }, if p.z > 0.0 { 1 } else { -1 }] };
-    let has = |table: &[[i8; 3]]| pts.len() == table.len() && table.iter().all(|t| pts.iter().any(|p| sign(super::body::v(*p)) == *t));
-    let mesh = if has(&WEDGE_SIGNS) {
-        MESH_WEDGE
-    } else if has(&CORNER_SIGNS) {
-        MESH_CORNER
-    } else {
-        return None;
-    };
-    Some((CLASS_POLY, mesh, size, 0.0))
-}
-
-/// Wedge vertices : v0 (+,+,+) v1 (+,−,+)
-/// v2 (+,−,−) v3 (−,+,+) v4 (−,−,+) v5 (−,−,−) (GEOM §3.1).
-pub const WEDGE_SIGNS: [[i8; 3]; 6] = [[1, 1, 1], [1, -1, 1], [1, -1, -1], [-1, 1, 1], [-1, -1, 1], [-1, -1, -1]];
-/// Corner wedge: v0 (+,−,+) v1 (+,−,−) v2 (−,−,−) v3 (−,−,+) v4 (+,+,−).
-pub const CORNER_SIGNS: [[i8; 3]; 5] = [[1, -1, 1], [1, -1, -1], [-1, -1, -1], [-1, -1, 1], [1, 1, -1]];
-
-#[inline]
-fn clamp_half(s: Vec3) -> Vec3 {
-    // s = (0.05 < s) ? s : 0.05; h = s·0.5.
-    let c = |x: f32| if MIN_SIZE < x { x } else { MIN_SIZE };
-    Vec3::new(c(s.x) * 0.5, c(s.y) * 0.5, c(s.z) * 0.5)
-}
 
 // ------------------------------------------------------------------ temps
 
@@ -296,15 +199,12 @@ pub struct FaceVertex {
 
 /// Contact A of a pair (GEOM §1.2): the lower class; for equal classes the smaller
 /// u64 at prim (not identified, GEOM Open 6) — taken as the part's creation
-/// order (fitted: stack3 tick 3 matches Studio to 1e-5 only with the plate, created
-/// first, as A; RENGE_SOLVER_PAIR_A=high flips it).
+/// order (the one created first is A).
 pub fn first_is_a(s1: &Shape, s2: &Shape, c1: u64, c2: u64) -> bool {
-    static HIGH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let high = *HIGH.get_or_init(|| std::env::var("RENGE_SOLVER_PAIR_A").is_ok_and(|v| v == "high"));
     if s1.class != s2.class {
         return s1.class < s2.class;
     }
-    (c1 < c2) != high
+    c1 < c2
 }
 
 /// Whether narrow.rs makes this pair's contacts (else parry's manifolds are ).
@@ -572,10 +472,6 @@ fn face_contact(a: &Shape, b: &Shape, st: &mut PairState, margin: f32, out: &mut
     let thr = -margin;
     let mut sel = [0usize; 4];
     let ns = reduce(&mut poly[..np], off, thr, &mut sel);
-    if poly_trace() {
-        let pts: Vec<String> = poly[..np].iter().map(|q| format!("({:.9} {:.9} {:.9} id{} f{})", q.x[0], q.x[1], q.x[2] - off, q.id, q.flag as u8)).collect();
-        eprintln!("poly ref_is_a {} f {} fi {} n {} sel {:?} : {}", ref_is_a, f, fi, np, &sel[..ns], pts.join(" "));
-    }
     let mut any = false;
     for &j in &sel[..ns] {
         let pt = poly[j];
@@ -688,16 +584,6 @@ fn third(p: &[PPt], a: usize, b: usize) -> Option<usize> {
 }
 
 /// Reduce Studio (GEOM §2.3): ≤ 4 indices in polygon order from the deepest.
-fn poly_trace() -> bool {
-    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::env::var_os("RENGE_SOLVER_POLY_TRACE").is_some())
-}
-
-fn reduce_tie() -> bool {
-    static T: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *T.get_or_init(|| std::env::var("RENGE_SOLVER_REDUCE_TIE").is_ok_and(|v| v == "1"))
-}
-
 fn reduce(p: &mut [PPt], off: f32, thr: f32, sel: &mut [usize; 4]) -> usize {
     let n = p.len();
     if n == 0 {
@@ -710,8 +596,7 @@ fn reduce(p: &mut [PPt], off: f32, thr: f32, sel: &mut [usize; 4]) -> usize {
         let s = q.x[2] - off;
         if s <= thr {
             q.flag = true;
-            // RENGE_SOLVER_REDUCE_TIE=1 (diagnostic, LOOSE-3 item 2): depths compared as equal.
-            if s <= lo || reduce_tie() {
+            if s <= lo {
                 lo = s;
                 i0 = Some(i);
             }

@@ -364,6 +364,7 @@ impl NarrowPhase {
                 // its color first so that pass sees it.
                 if !any_active_contact {
                     clear_pair_solver_color(&mut self.body_solver_color_masks, pair);
+                    self.solver_recolor = true;
                 }
             }
 
@@ -400,24 +401,50 @@ impl NarrowPhase {
         self.solver_color_todo = color_todo;
     }
 
-    /// Greedily colors `color_todo` entries (`(edge id, packed body infos)`, see
-    /// [`pack_color_body_info`]) after sorting into canonical `(min, max body id)` order,
-    /// making the coloring discovery-order independent (first-fit packs ≈ Δ colors, not ≈ 2Δ).
-    fn apply_deferred_solver_coloring(&mut self, color_todo: &mut [(u32, u32, u32)]) {
-        let color_id = |i: u32| if i == u32::MAX { u32::MAX } else { i >> 1 };
-        color_todo.sort_unstable_by_key(|&(edge, i1, i2)| {
-            let (a, b) = (color_id(i1), color_id(i2));
-            (((a.min(b) as u64) << 32) | a.max(b) as u64, edge)
-        });
+    /// (renge) Gives every touching pair its color again, in the order of the colliders'
+    /// [`solve_order`](crate::geometry::ColliderBuilder::solve_order). Upstream colors a pair
+    /// when it begins to touch, so the order contacts are solved in tells the history of the
+    /// world; two peers that should agree have different ones. First-fit over sorted pairs
+    /// depends only on what is connected to a pair, so what else is in the world is no matter.
+    fn apply_deferred_solver_coloring(&mut self, color_todo: &mut Vec<(u32, u32, u32)>) {
+        use crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED;
+
+        if color_todo.is_empty() && !self.solver_recolor {
+            return;
+        }
+        self.solver_recolor = false;
         let edges = &mut self.contact_graph.graph.edges;
         let masks = &mut self.body_solver_color_masks;
-        for &(edge, i1, i2) in color_todo.iter() {
-            assign_pair_solver_color(
-                masks,
-                &mut edges[edge as usize].weight,
-                unpack_color_body_info(i1),
-                unpack_color_body_info(i2),
-            );
+        for (id, edge) in edges.iter().enumerate() {
+            if let Some(pair) = edge.weight.rigid() {
+                if pair.solver_color != SOLVER_COLOR_UNCOLORED {
+                    let [i1, i2] = pair.solver_color_bodies.map(|i| if i == u32::MAX { i } else { i << 1 });
+                    color_todo.push((id as u32, i1, i2));
+                }
+            }
         }
+        let mut order: Vec<([(u64, u32); 2], u32)> = (color_todo.iter().enumerate())
+            .map(|(i, &(edge, ..))| {
+                let key = edges[edge as usize].weight.rigid().map_or([(0, 0); 2], |r| r.solve_order);
+                (key, i as u32)
+            })
+            .collect();
+        order.sort_unstable();
+        // (A pair that began to touch and has a color already is there twice.)
+        order.dedup_by_key(|(_, i)| color_todo[*i as usize].0);
+        masks.fill(0);
+        let mut moved = false;
+        for &(_, i) in &order {
+            let (edge, i1, i2) = color_todo[i as usize];
+            let pair = &mut edges[edge as usize].weight;
+            let old = pair.solver_color();
+            if let Some(rigid) = pair.rigid_mut() {
+                rigid.solver_color = SOLVER_COLOR_UNCOLORED;
+            }
+            assign_pair_solver_color(masks, pair, unpack_color_body_info(i1), unpack_color_body_info(i2));
+            moved |= old != SOLVER_COLOR_UNCOLORED && old != pair.solver_color();
+        }
+        // Pairs that changed color aren't on the list of pairs updated this step.
+        self.solver_graph_valid &= !moved;
     }
 }

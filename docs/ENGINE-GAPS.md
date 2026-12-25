@@ -35,6 +35,7 @@ and `crates/renge-engine/src/stubs.rs` answers with them.
 | Meshes and pictures made by scripts | Limits on memory in Team Create |
 | Video | Playing on Windows hasn't been tried; where a sound seems to come from is an estimate |
 | Screen GUIs | `UIBlur` works on ScreenGuis only, not in a CanvasGroup or on a SurfaceGui, and is behind a beta switch |
+| Constraints | A hinge, slide or socket stops dead at its limit: `Restitution` there does nothing |
 | Collision groups | `CollisionGroupCollidableChanged` never fires |
 | Streaming | Adapting to speed and connection |
 | Playing over a network | Loose parts near a player are simulated by that player; how that changes when the loaded area does is untested. Replaying physics uses other objects' present positions |

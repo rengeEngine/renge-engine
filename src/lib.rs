@@ -300,14 +300,6 @@ tools (no window; each exits when done):
   --sourcemap FOLDER|FILE.project.json [OUT.json] [--include-non-scripts]
                        write Rojo's sourcemap.json (stdout without OUT)
   --build OUT.renge FOLDER|FILE.project.json  save a project folder as one place
-  --solver-ticks SCENE.json [--out FILE]  step one physics lab scene tick by tick
-                       and print every body's state
-
-physics (environment):
-  RENGE_SOLVER=studio   Studio's own (legacy) solver: the default when unset
-  RENGE_SOLVER=rapier   the old physics (rapier), as before the switch; use it
-                       for a place that uses what the Studio solver does not
-                       cover yet (Renge Engine names the class once when it sees one)
 ";
 
 /// Test runs (--screenshot / --self-test) re-launch themselves inside a headless
@@ -635,19 +627,6 @@ pub fn run() -> eframe::Result<()> {
         if let Some(a) = argv.iter().find(|a| matches!(a.as_str(), "--open-classic" | "--team-create" | "--local-copy")) {
             eprintln!("{a}: {}", renge_account::standalone::NO_ACCOUNT);
             std::process::exit(2);
-        }
-    }
-    // `--solver-ticks SCENE.json [--out FILE]`: one compiled physics scene
-    // stepped tick by tick, every body's state printed (crates/renge-physics/src/solver_ticks.rs).
-    if let Some(i) = argv.iter().position(|a| a == "--solver-ticks") {
-        let scene = argv.get(i + 1).cloned().unwrap_or_default();
-        let out = argv.iter().position(|a| a == "--out").and_then(|j| argv.get(j + 1)).map(|s| s.as_str());
-        match renge_physics::solver_ticks::run(&scene, out) {
-            Ok(()) => std::process::exit(0),
-            Err(e) => {
-                eprintln!("solver-ticks: {e}");
-                std::process::exit(2);
-            }
         }
     }
     // `--export-game OUT_DIR PLACE.renge [--platform P,P|all] [--zip]`: File > Export Game

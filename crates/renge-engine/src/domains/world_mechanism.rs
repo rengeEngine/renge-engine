@@ -36,7 +36,7 @@ pub(super) fn mechanical_edge(d: &Document, r: Ref, class: &str) -> Option<u8> {
     })
 }
 
-/// Mechanical constraint kinds that StudioSolver delegates identically on host and guest.
+/// Mechanical constraint kinds a host hands to a guest, the same on both.
 /// 11: HingeConstraint, 15: BallSocketConstraint, 16: RopeConstraint,
 /// 17: RodConstraint, 20: CylindricalConstraint, 21: PrismaticConstraint,
 /// 22: SpringConstraint.

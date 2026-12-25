@@ -1251,7 +1251,7 @@ impl ClientCharSim {
             if let Some(ctl) = p.humanoid_ctl(model) {
                 self.dynamic.hum = ctl.hum.clone();
             }
-            let Some((root_xf, v_root, w_ang)) = p.humanoid_root_shown(model) else {
+            let Some((root_xf, v_root, w_ang)) = p.humanoid_root(model) else {
                 return true;
             };
             let com_vel = p.humanoid_com_velocity(model).unwrap_or(v_root);
@@ -1458,7 +1458,7 @@ impl ClientCharSim {
                 return;
             }
             let Some(p) = s.client_sim.physics_mut() else { return };
-            let Some((root_xf, _, _)) = p.humanoid_root_shown(self.model) else { return };
+            let Some((root_xf, _, _)) = p.humanoid_root(self.model) else { return };
             let facing = -root_xf.rot.z_axis;
             if facing.x.abs() + facing.z.abs() < 1e-4 {
                 return;
@@ -1497,7 +1497,7 @@ impl ClientCharSim {
         }
         let Some(s) = game.play.as_ref() else { return Ok(()) };
         let Some(p) = s.client_sim.physics() else { return Ok(()) };
-        let Some((root_xf, v_root, w_ang)) = p.humanoid_root_shown(self.model) else {
+        let Some((root_xf, v_root, w_ang)) = p.humanoid_root(self.model) else {
             return Ok(());
         };
         let com_vel = p.humanoid_com_velocity(self.model).unwrap_or(v_root);

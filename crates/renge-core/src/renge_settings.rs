@@ -16,7 +16,7 @@
 //! `RENGE_SETTINGS_FILE=<file>` picks the file for any other run (the UI
 //! checks use it), still not under `RENGE_DETERMINISTIC`.
 //!
-//! Options a Play session keeps (solver, spin guard, client link, live data) are
+//! Options a Play session keeps (client link, live data) are
 //! latched at Play start (`latch_for_play`), so a change applies at the next
 //! Play and never in the middle of a session.
 
@@ -26,34 +26,6 @@ use std::sync::RwLock;
 use crate::time::Instant;
 
 use serde_json::Value;
-
-/// Which solver steps the bodies (`RENGE_SOLVER`, read once per process).
-/// Unset or empty = `studio` (the default since the solver landed on master);
-/// `rapier` = the old physics, unchanged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SolverKind {
-    /// `rapier`: rapier's PhysicsPipeline (collision + solver + integration), the
-    /// physics before the port; no longer the default.
-    Rapier,
-    /// `studio` (default; also unset / empty): Studio's legacy solver (dual LDL + PGS, "Solve Batch"), what Studio
-    /// 0.747 runs with workspace.NextGenerationPhysicsSolver = Default. Hooks: DUAL,
-    /// DUALROWS, JOINT, STEP.
-    Studio,
-    /// `studio-nextgen`: the primal ("next generation") solver Classic is rolling
-    /// out (NextGenerationPhysicsSolver = Enabled). Hooks: ITER, LINSYS, CONTACT,
-    /// JOINT, STEP.
-    StudioNextGen,
-}
-
-impl SolverKind {
-    pub fn name(self) -> &'static str {
-        match self {
-            SolverKind::Rapier => "rapier",
-            SolverKind::Studio => "studio",
-            SolverKind::StudioNextGen => "studio-nextgen",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OptKind {
@@ -111,8 +83,6 @@ pub struct Opt {
     pub env: &'static str,
     pub kind: OptKind,
 }
-
-pub const SOLVERS: &[(&str, &str)] = &[("studio", "Default"), ("rapier", "Legacy (Rapier)")];
 
 const CURSOR_STYLES: &[(&str, &str)] = &[("beam", "Beam"), ("block", "Block"), ("underline", "Underline")];
 
@@ -469,22 +439,6 @@ pub const OPTS: &[Opt] = &[
         desc: "Floating tools: the scene on the left, the inspector on the right, assets along the bottom and the tools over the 3D view. Side strip: a strip of icons on the left switches one panel, and the tools sit in the top bar. Each keeps its own arrangement of panels. Applies immediately.",
         env: "RENGE_EDITOR_LAYOUT",
         kind: OptKind::Choice(EDITOR_LAYOUTS),
-    },
-    Opt {
-        key: "solver",
-        cat: "Physics",
-        label: "Physics solver",
-        desc: "The solver games run on. Legacy is the older one, for games the default solver doesn't cover yet. Takes effect at the next Play.",
-        env: "RENGE_SOLVER",
-        kind: OptKind::Choice(SOLVERS),
-    },
-    Opt {
-        key: "spin_guard",
-        cat: "Physics",
-        label: "Spin guard",
-        desc: "Stops thin fast-spinning parts gaining speed without limit; off gives the exact rotation step. Default solver only. Next Play.",
-        env: "RENGE_SOLVER_GYRO_GUARD",
-        kind: OptKind::Bool,
     },
     Opt {
         key: "client_link",
@@ -942,33 +896,6 @@ pub fn set_setup_done(done: bool) {
     flush();
 }
 
-/// The solver: `RENGE_SOLVER` (as before: unset/empty/studio, rapier,
-/// studio-nextgen; anything else studio with a note), then saved, then studio.
-pub fn resolve_solver(env: Option<&str>, saved: Option<&Value>) -> SolverKind {
-    match env {
-        Some("studio") | Some("") => SolverKind::Studio,
-        Some("studio-nextgen") => SolverKind::StudioNextGen,
-        Some("rapier") => SolverKind::Rapier,
-        Some(other) => {
-            eprintln!("RENGE_SOLVER={other:?}: unknown (studio|rapier|studio-nextgen), using studio");
-            SolverKind::Studio
-        }
-        None => match saved.and_then(Value::as_str) {
-            Some("rapier") => SolverKind::Rapier,
-            _ => SolverKind::Studio,
-        },
-    }
-}
-
-/// Spin guard: `RENGE_SOLVER_GYRO_GUARD=off|0` turns it off (any other
-/// value leaves it on, as before), then saved, then on.
-pub fn resolve_spin_guard(env: Option<&str>, saved: Option<&Value>) -> bool {
-    match env {
-        Some(v) => !(v == "off" || v == "0"),
-        None => saved.and_then(Value::as_bool).unwrap_or(true),
-    }
-}
-
 /// An on/off option whose env variable, when present at all, turns it off.
 pub fn resolve_off_switch(env_present: bool, saved: Option<&Value>, default: bool) -> bool {
     if env_present {
@@ -986,14 +913,6 @@ pub fn resolve_local_assets(env: Option<&str>, saved: Option<&Value>) -> Option<
         None => saved.and_then(Value::as_str).unwrap_or("").trim().to_string(),
     };
     (!p.is_empty()).then(|| PathBuf::from(p))
-}
-
-pub fn solver_now() -> SolverKind {
-    resolve_solver(env("RENGE_SOLVER").as_deref(), saved("solver").as_ref())
-}
-
-pub fn spin_guard_now() -> bool {
-    resolve_spin_guard(env("RENGE_SOLVER_GYRO_GUARD").as_deref(), saved("spin_guard").as_ref())
 }
 
 /// Live cloud data in a published place: `RENGE_LIVE_DATA` when set (only
@@ -1171,8 +1090,6 @@ pub fn builtin_plugins_filter() -> Option<Vec<String>> {
 // ------------------------------------------------------------------ latched per Play
 
 /// 0 = not latched yet; otherwise 1 + value.
-static SOLVER: AtomicU8 = AtomicU8::new(0);
-static SPIN_GUARD: AtomicU8 = AtomicU8::new(0);
 static CLIENT_LINK: AtomicU8 = AtomicU8::new(0);
 static LIVE_DATA: AtomicU8 = AtomicU8::new(0);
 
@@ -1188,31 +1105,6 @@ fn latched<T: Copy>(cell: &AtomicU8, now: impl Fn() -> T, enc: impl Fn(T) -> u8,
     }
 }
 
-fn enc_solver(k: SolverKind) -> u8 {
-    match k {
-        SolverKind::Studio => 0,
-        SolverKind::Rapier => 1,
-        SolverKind::StudioNextGen => 2,
-    }
-}
-
-fn dec_solver(n: u8) -> SolverKind {
-    match n {
-        1 => SolverKind::Rapier,
-        2 => SolverKind::StudioNextGen,
-        _ => SolverKind::Studio,
-    }
-}
-
-/// The solver of this Play session (crate::solver::kind()).
-pub fn solver() -> SolverKind {
-    latched(&SOLVER, solver_now, enc_solver, dec_solver)
-}
-
-pub fn spin_guard() -> bool {
-    latched(&SPIN_GUARD, spin_guard_now, u8::from, |n| n != 0)
-}
-
 /// Live DataStores for this Play session (domains::data::local_mode_for).
 pub fn live_data() -> bool {
     latched(&LIVE_DATA, live_data_now, u8::from, |n| n != 0)
@@ -1222,8 +1114,8 @@ pub fn client_link() -> bool {
     latched(&CLIENT_LINK, client_link_now, u8::from, |n| n != 0)
 }
 
-/// Studio Settings values read from below the studio crate: `physics` (solver
-/// AllowSleep) and `play` (Clear Output On Start) ask here instead of
+/// Studio Settings values read from below the studio crate: `physics`
+/// (AllowSleep) and `play` (Clear Output On Start) ask here instead of
 /// importing src/studio_settings.rs. The studio crate installs the reader at
 /// start-up (`studio_settings::init`); with none installed, `or` stands.
 static STUDIO_FLAG: std::sync::OnceLock<fn(&str, &str) -> Option<bool>> = std::sync::OnceLock::new();
@@ -1268,14 +1160,10 @@ pub fn install_studio_num(read: fn(&str, &str) -> Option<f64>) {
 
 
 /// Play start, before the physics is built: re-reads the options the
-/// physics keeps for a whole session. Returns the solver.
-pub fn latch_for_play() -> SolverKind {
-    let k = solver_now();
-    SOLVER.store(enc_solver(k) + 1, Ordering::Relaxed);
-    SPIN_GUARD.store(u8::from(spin_guard_now()) + 1, Ordering::Relaxed);
+/// physics keeps for a whole session.
+pub fn latch_for_play() {
     CLIENT_LINK.store(u8::from(client_link_now()) + 1, Ordering::Relaxed);
     LIVE_DATA.store(u8::from(live_data_now()) + 1, Ordering::Relaxed);
-    k
 }
 
 // ------------------------------------------------------------------ the dialog's view
@@ -1401,8 +1289,6 @@ pub fn shown(o: &Opt) -> Shown {
         "play_mouse_sensitivity" => Shown::Float(play_mouse_sensitivity()),
         "camera_invert_y" => Shown::Bool(camera_invert_y()),
         "editor_layout" => Shown::Choice(performance_choice(o.key)),
-        "solver" => Shown::Choice(if solver_now() == SolverKind::Rapier { 1 } else { 0 }),
-        "spin_guard" => Shown::Bool(spin_guard_now()),
         "client_link" => Shown::Bool(client_link_now()),
         "live_data" => Shown::Bool(live_data_now()),
         "team_create_read_only" => Shown::Bool(team_create_read_only()),
@@ -1430,12 +1316,9 @@ pub fn shown(o: &Opt) -> Shown {
     }
 }
 
-/// Greyed and disabled because another option makes it meaningless (spin guard
-/// under Legacy solver; per-tool built-in choices when built-in plugins are off).
+/// Greyed and disabled because another option makes it meaningless (per-tool
+/// built-in choices when built-in plugins are off).
 pub fn inactive(o: &Opt) -> Option<&'static str> {
-    if o.key == "spin_guard" && solver_now() == SolverKind::Rapier {
-        return Some("No effect with the Legacy solver.");
-    }
     if BuiltinTool::ALL.iter().any(|t| t.key() == o.key) && !builtin_plugins() {
         return Some("Turn on Classic's built-in plugins to choose.");
     }
@@ -1838,20 +1721,6 @@ mod tests {
 
     #[test]
     fn env_beats_saved_beats_default() {
-        // Solver.
-        assert_eq!(resolve_solver(None, None), SolverKind::Studio);
-        assert_eq!(resolve_solver(None, Some(&json!("rapier"))), SolverKind::Rapier);
-        assert_eq!(resolve_solver(None, Some(&json!("studio-nextgen"))), SolverKind::Studio, "not offered in the UI");
-        assert_eq!(resolve_solver(Some("studio"), Some(&json!("rapier"))), SolverKind::Studio);
-        assert_eq!(resolve_solver(Some(""), Some(&json!("rapier"))), SolverKind::Studio);
-        assert_eq!(resolve_solver(Some("rapier"), None), SolverKind::Rapier);
-        assert_eq!(resolve_solver(Some("studio-nextgen"), Some(&json!("rapier"))), SolverKind::StudioNextGen);
-        // Spin guard.
-        assert!(resolve_spin_guard(None, None));
-        assert!(!resolve_spin_guard(None, Some(&json!(false))));
-        assert!(resolve_spin_guard(Some("on"), Some(&json!(false))));
-        assert!(!resolve_spin_guard(Some("off"), Some(&json!(true))));
-        assert!(!resolve_spin_guard(Some("0"), None));
         // Off switches (client link, update check, classic sound fetch).
         assert!(resolve_off_switch(false, None, true));
         assert!(!resolve_off_switch(false, Some(&json!(false)), true));

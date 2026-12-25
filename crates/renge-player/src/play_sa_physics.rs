@@ -288,7 +288,7 @@ impl ClientPhysics {
                 if let Some(ctl) = p.humanoid_ctl(model) {
                     c.dynamic.hum = ctl.hum.clone();
                 }
-                c.last_root = p.humanoid_root_shown(model).map(|(xf, _, _)| xf);
+                c.last_root = p.humanoid_root(model).map(|(xf, _, _)| xf);
             }
             this.write_poses(w.dm());
             this.physics.visit_motion(|r, v, _, _| {

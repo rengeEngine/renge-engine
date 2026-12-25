@@ -1,99 +1,11 @@
-//! Two linear systems:
-//! * `DualLdl` (legacy path, lane JOINTS): the direct part of "Solve Batch", DUAL §4 —
-//!   per connected component of the bilateral ("LDL") rows, (J·M⁻¹·Jᵀ + ε)·Δ = r in both
-//!   lanes, a block-sparse LDLᵀ over the components' connector graph.
-//! * `LinSys` (next-gen path, not ported now): the primal island system below.
-//!
-//! The next-gen (primal) island system: per-body packed 6×6 blocks, off-diagonal
-//! blocks per coupled body pair, and the linear solve.
-//!
-//! Studio (LINSYS.md): buildSystem Studio accumulates per-body packed
-//! symmetric 6×6 blocks (21 floats, §2.4) through the one-body kernel Studio
-//! and two-body items (§3.4); linearSolve Studio picks one of: block-diagonal
-//! direct, two-body direct Studio, PCR (§4). The layout below is the
-//! harness's; LINSYS decides the method, the float widths (f32 / f64 per field)
-//! and may change the types (§8 "Port struct").
+//! The direct part of a solve: per connected component of the rows that hold in both
+//! directions, (J·M⁻¹·Jᵀ + ε)·Δ = r in both lanes, a block-sparse LDLᵀ over the
+//! components' connector graph.
 
 use glam::Vec3;
 use rustc_hash::FxHashMap;
 
-use super::body::{BodySet, NONE};
-use super::rows::RowBuffer;
-
-/// Packed upper triangle of a symmetric 6×6, row-major: (0,0) (0,1) … (0,5) (1,1) … (5,5).
-pub type Sym6 = [f64; 21];
-pub type Mat6 = [f64; 36];
-
-#[inline]
-pub fn sym6_index(r: usize, c: usize) -> usize {
-    let (r, c) = if r <= c { (r, c) } else { (c, r) };
-    r * 6 - r * (r + 1) / 2 + c
-}
-
-#[derive(Default)]
-pub struct LinSys {
-    /// Island-local body count.
-    pub n: usize,
-    /// Diagonal blocks (mass + JᵀWJ of rows touching the body alone).
-    pub diag: Vec<Sym6>,
-    /// Off-diagonal blocks: (i, j) with i < j, block = Σ J_iᵀ W J_j.
-    pub off_ij: Vec<(u32, u32)>,
-    pub off: Vec<Mat6>,
-    /// Right-hand side and solution, 6 per body (linear, angular).
-    pub rhs: Vec<f64>,
-    pub x: Vec<f64>,
-    /// Method state / factor storage (LINSYS §4, §6 what persists).
-    pub order: Vec<u32>,
-    pub factor_diag: Vec<Sym6>,
-    pub factor_off: Vec<Mat6>,
-}
-
-impl LinSys {
-    pub fn reset(&mut self, n: usize) {
-        self.n = n;
-        self.diag.clear();
-        self.diag.resize(n, [0.0; 21]);
-        self.off_ij.clear();
-        self.off.clear();
-        self.rhs.clear();
-        self.rhs.resize(6 * n, 0.0);
-        self.x.clear();
-        self.x.resize(6 * n, 0.0);
-        self.order.clear();
-        self.factor_diag.clear();
-        self.factor_off.clear();
-    }
-
-    /// Mass blocks of the island's bodies, then every row's JᵀWJ.
-    pub fn assemble(&mut self, island: &[u32], bodies: &BodySet, rows: &RowBuffer, h: f32) {
-        self.reset(island.len());
-        let _ = (bodies, rows, h, NONE);
-        if rows.len() == 0 {
-            return;
-        }
-        crate::todo_spec!("LINSYS §3 buildSystem : inertia term (3.2), one-body kernel  (3.3), two-body items (3.4)");
-    }
-
-    /// Prepares the chosen method (LINSYS §4.1).
-    pub fn factor(&mut self) {
-        if self.off.is_empty() && self.diag.iter().all(|d| d.iter().all(|v| *v == 0.0)) {
-            return;
-        }
-        crate::todo_spec!("LINSYS §4.1 method choice; §4.2 block-diagonal, §4.3 two-body direct , §4.4 PCR, §4.5 6x6 LDL");
-    }
-
-    /// Solves with the factor: x = A⁻¹ rhs.
-    pub fn solve(&mut self) {
-        if self.factor_diag.is_empty() {
-            return;
-        }
-        crate::todo_spec!("LINSYS §4 linearSolve : the solve with the chosen method");
-    }
-}
-
-// =====================================================================================
-// Legacy path: the dual LDL (DUAL §4)
-// =====================================================================================
+use super::body::NONE;
 
 /// Most bilateral rows one connector has (DUAL §4.1: blocks ≤ 6 rows).
 pub const MAX_BLOCK: usize = 6;
@@ -109,6 +21,7 @@ pub struct LdlRow {
 
 impl LdlRow {
     /// A_ii = J·W per lane, f32: the A half then the B half.
+    #[cfg(test)]
     pub fn diag(&self) -> [f32; 2] {
         let mut d = [0.0f32; 2];
         for l in 0..2 {
@@ -121,6 +34,7 @@ impl LdlRow {
 
 /// ε per connector (Studio, DUAL §4.1): ε_ℓ = mean_r(A_rr,ℓ)·max(cfg_ℓ, floor_ℓ)
 /// (cfg_v = cfg = 1e-5, cfg_p = cfg = 1e-3; the §3.2 max rule).
+#[cfg(test)]
 pub fn ldl_eps(diag: &[[f32; 2]], floor: [f32; 2], cfg: [f32; 2]) -> [f32; 2] {
     let n = diag.len().max(1) as f32;
     let mut e = [0.0f32; 2];
@@ -215,10 +129,6 @@ impl DualLdl {
         self.row_start.push(self.rows.len() as u32);
         self.scale.push(scale);
         self.eps.push(eps);
-    }
-
-    pub fn n_rows(&self) -> usize {
-        self.rows.len()
     }
 
     fn sim(&self, x: u32) -> bool {
@@ -602,15 +512,9 @@ impl DualLdl {
     pub fn n_components(&self) -> usize {
         self.ratio.len()
     }
+    #[cfg(test)]
     pub fn component_ratio(&self, c: usize) -> f32 {
         self.ratio[c]
-    }
-    pub fn component_conns(&self, c: usize) -> &[u32] {
-        &self.sym.comp_conns[self.sym.comp_start[c] as usize..self.sym.comp_start[c + 1] as usize]
-    }
-    /// First LDL row of connector k (push order) and its row count.
-    pub fn conn_rows(&self, k: usize) -> (usize, usize) {
-        (self.row_start[k] as usize, self.conns[k].n as usize)
     }
 }
 

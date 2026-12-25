@@ -2120,7 +2120,6 @@ mod tests {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "studio_settings::tests::explicit_allow_sleep_false_keeps_dynamic_body_awake"])
                 .env("RENGE_STUDIO_SETTINGS", &path)
-                .env("RENGE_SOLVER", "rapier")
                 .env("RENGE_TEST_EXPECT_AWAKE", awake)
                 .output().unwrap();
             let _ = std::fs::remove_file(&path);

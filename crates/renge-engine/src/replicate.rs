@@ -1133,7 +1133,9 @@ fn builder_of(dom: &WeakDom, r: Ref, streaming: bool) -> Option<InstanceBuilder>
     for (k, v) in wire_updates {
         props.insert(k, v);
     }
-    Some(InstanceBuilder::empty().with_class(i.class).with_name(i.name.clone()).with_prop_map(props))
+    // (The copy comes where the server's instance does: every peer simulates in one order.)
+    let copy = rbx_dom_weak::copy_ref(r);
+    Some(InstanceBuilder::empty().with_referent(copy).with_class(i.class).with_name(i.name.clone()).with_prop_map(props))
 }
 /// Copies a server subtree into the client DOM (parent `parent`, may be
 /// none), recording the pairs. Returns the client root of the copy.

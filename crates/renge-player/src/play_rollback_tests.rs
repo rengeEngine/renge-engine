@@ -929,6 +929,7 @@ fn nonpredicted_free_platform_carries_the_predicted_box_through_replay() {
         Instance.new("NumberValue", workspace).Name = "Score"
     "#);
     tick(&mut game, 2);
+    run(&mut game, Side::Server, "workspace.Rotor.AssemblyAngularVelocity = Vector3.yAxis * 0.5");
     game.set_sa_latency_frames(3);
     run(&mut game, Side::Client, r#"
         local rs = game:GetService("RunService")
@@ -957,9 +958,9 @@ fn nonpredicted_free_platform_carries_the_predicted_box_through_replay() {
     assert_eq!(read(&mut game, Side::Client, "#_G.frames"), "3");
     let first = read(&mut game, Side::Client, "_G.frames[1][1]");
     let spin = read(&mut game, Side::Client, "_G.frames[1][3]");
-    // The live mirror has slowed below the initial property value of 1.
+    // The live mirror's spin, not the 1 the part was made with.
     let omega = spin.parse::<f32>().unwrap();
-    assert!(omega > 0. && omega < 1., "rotor spin {spin}");
+    assert!((omega - 0.5).abs() < 0.02, "rotor spin {spin}");
     for i in 1..=3 {
         assert_eq!(read(&mut game, Side::Client, &format!("_G.frames[{i}][3]")), spin);
         // Replay advances the box only. The support keeps its replicated pose.

@@ -3,7 +3,6 @@ use crate::dynamics::JointGraphEdge;
 use crate::dynamics::solver::manifold_store::ManifoldStore;
 use crate::dynamics::solver::solver_contact_graph::ContactRef;
 
-use crate::math::{SIMD_LAST_INDEX, SIMD_WIDTH};
 
 use crate::dynamics::RigidBodyHandle;
 
@@ -48,14 +47,8 @@ impl ParallelInteractionGroups {
     /// must not be passed here (categorization routes them to the serial generic path): the
     /// coloring would need to remap a multibody's links to one representative body to keep
     /// same-color interactions truly independent.
-    #[inline]
-    fn keep_or_pick(stored: u8, color_mask: u128, pick: impl FnOnce() -> usize) -> usize {
-        if stored < 128 && color_mask & (1u128 << stored) == 0 {
-            return stored as usize;
-        }
-        pick()
-    }
-
+    /// (renge) The colors follow from the order of `interaction_indices` alone. Upstream let a
+    /// joint keep the color it had, which tells the history of the world.
     pub fn group_interactions(
         &mut self,
         num_island_bodies: usize,
@@ -98,7 +91,6 @@ impl ParallelInteractionGroups {
             // world-attached side (fixed, sleeping, or no body): it doesn't
             // conflict with anything.
             let joint = &interactions[*interaction_id].weight;
-            let stored_color = joint.solver_color;
             let [id1, id2] = joint.solver_body_ids;
             let is_fixed1 = id1 == u32::MAX;
             let is_fixed2 = id2 == u32::MAX;
@@ -125,9 +117,7 @@ impl ParallelInteractionGroups {
                     let color_mask = bcolors[id1 as usize] | bcolors[id2 as usize] | ext_mask;
                     let dynamic_free =
                         !color_mask & ((1u128 << crate::geometry::SOLVER_DYNAMIC_COLOR_COUNT) - 1);
-                    *color = Self::keep_or_pick(stored_color, color_mask, || {
-                        dynamic_free.trailing_zeros() as usize
-                    });
+                    *color = dynamic_free.trailing_zeros() as usize;
                     color_len[*color] += 1;
                     if *color < 128 {
                         bcolors[id1 as usize] |= 1 << *color;
@@ -138,13 +128,11 @@ impl ParallelInteractionGroups {
                     let id = if is_fixed1 { id2 } else { id1 } as usize;
                     let color_mask = bcolors[id] | ext_mask;
                     let free = !color_mask;
-                    *color = Self::keep_or_pick(stored_color, color_mask, || {
-                        if free == 0 {
-                            128
-                        } else {
-                            127 - free.leading_zeros() as usize
-                        }
-                    });
+                    *color = if free == 0 {
+                        128
+                    } else {
+                        127 - free.leading_zeros() as usize
+                    };
                     color_len[*color] += 1;
                     if *color < 128 {
                         bcolors[id] |= 1 << *color;
@@ -191,171 +179,53 @@ impl ParallelInteractionGroups {
     }
 }
 
-/// Per-interaction data prefetched once at the beginning of `group_manifold_refs`
-/// so the contact-count passes don't re-read the rigid-body set.
-#[derive(Copy, Clone)]
-struct InteractionToGroup {
-    /// `active_set_id` of the first body, or `u32::MAX` if it doesn't conflict
-    /// (fixed, kinematic-less, or sleeping).
-    id1: u32,
-    /// Same as `id1` for the second body.
-    id2: u32,
-    /// Position of this interaction inside `interaction_indices`.
-    position: u32,
-}
-
+/// (renge) Splits the overflow manifolds, which may share bodies, into levels: a manifold goes
+/// one level after the last one before it that shares a body with it. A level's manifolds are
+/// body-disjoint, so it is solved [`SIMD_WIDTH`](crate::math::SIMD_WIDTH) at a time, and two that
+/// share a body keep their order whatever else is on the list. (Upstream filled the first
+/// bucket with room, where a manifold somewhere else could swap them.)
+#[derive(Default)]
 pub(crate) struct InteractionGroups {
-    // The buckets are indexed by the bit index of the `u128` conflict masks.
-    bucket_len: [u8; 128],
-    body_masks: Vec<u128>,
-    /// Workspace: per row-layout signature, the mask of buckets currently
-    /// accumulating joints of that signature (joints of different signatures
-    /// can't share a SIMD group).
-    to_group: Vec<InteractionToGroup>,
-    /// Bucket workspace of [`Self::group_manifold_refs`].
-    ref_bucket_slots: Box<[[ContactRef; SIMD_WIDTH]; 128]>,
-    pub simd_ref_interactions: Vec<ContactRef>,
-    pub nongrouped_ref_interactions: Vec<ContactRef>,
+    body_levels: Vec<u32>,
+    levels: Vec<(u32, ContactRef)>,
+    /// The manifolds, level by level.
+    pub refs: Vec<ContactRef>,
+    /// Where each level is in `refs`.
+    pub level_ranges: Vec<core::ops::Range<usize>>,
 }
 
 impl InteractionGroups {
     pub fn new() -> Self {
-        Self {
-            bucket_len: [0; 128],
-            body_masks: Vec::new(),
-            to_group: Vec::new(),
-            ref_bucket_slots: Box::new([[ContactRef::PADDING; SIMD_WIDTH]; 128]),
-            simd_ref_interactions: Vec::new(),
-            nongrouped_ref_interactions: Vec::new(),
-        }
+        Self::default()
     }
 
-    pub fn clear_groups(&mut self) {
-        self.simd_ref_interactions.clear();
-        self.nongrouped_ref_interactions.clear();
-    }
-
-    /// Single-threaded, bucket-direct grouping: groups the overflow-color manifolds (which may
-    /// share bodies) into body-disjoint SIMD groups, reading stamped ids/counts through the store.
-    pub fn group_manifold_refs(
-        &mut self,
-        num_island_bodies: usize,
-        store: &ManifoldStore,
-        refs: &[ContactRef],
-    ) {
-        self.body_masks.resize(num_island_bodies, 0u128);
-
-        self.to_group.clear();
-        self.to_group.reserve(refs.len());
-        let mut max_id = 0usize;
-        for (position, r) in refs.iter().enumerate() {
+    pub fn group_manifold_refs(&mut self, store: &ManifoldStore, refs: &[ContactRef]) {
+        self.body_levels.clear();
+        self.levels.clear();
+        self.refs.clear();
+        self.level_ranges.clear();
+        for r in refs {
             let data = &store.get(*r).data;
-            let [id1, id2] = data.solver_body_ids;
-
-            if id1 == u32::MAX && id2 == u32::MAX {
+            let ids = data.solver_body_ids;
+            // (Fixed bodies have no id and transmit no forces.)
+            if ids == [u32::MAX; 2] || data.num_active_contacts() == 0 {
                 continue;
             }
-
-            let num_contacts = data.num_active_contacts() as u32;
-            if num_contacts == 0 {
-                continue;
+            let bodies = || ids.into_iter().filter(|id| *id != u32::MAX).map(|id| id as usize);
+            let level = bodies().filter_map(|id| self.body_levels.get(id)).copied().max().unwrap_or(0);
+            for id in bodies() {
+                if id >= self.body_levels.len() {
+                    self.body_levels.resize(id + 1, 0);
+                }
+                self.body_levels[id] = level + 1;
             }
-
-            if id1 != u32::MAX {
-                max_id = max_id.max(id1 as usize);
-            }
-            if id2 != u32::MAX {
-                max_id = max_id.max(id2 as usize);
-            }
-            self.to_group.push(InteractionToGroup {
-                id1,
-                id2,
-                position: position as u32,
-            });
+            self.levels.push((level, *r));
         }
-
-        if max_id >= self.body_masks.len() {
-            self.body_masks.resize(max_id + 1, 0u128);
+        self.levels.sort_by_key(|(level, _)| *level);
+        for run in self.levels.chunk_by(|a, b| a.0 == b.0) {
+            let start = self.refs.len();
+            self.refs.extend(run.iter().map(|(_, r)| *r));
+            self.level_ranges.push(start..self.refs.len());
         }
-
-        // Single grouping pass: the wide constraint kernels handle per-lane
-        // contact counts, so a group may freely mix counts.
-        {
-            let mut occupied_mask = 0u128;
-
-            for i in 0..self.to_group.len() {
-                let meta = self.to_group[i];
-                let interaction_r = refs[meta.position as usize];
-                let is_fixed1 = meta.id1 == u32::MAX;
-                let is_fixed2 = meta.id2 == u32::MAX;
-                let mask1 = if !is_fixed1 {
-                    self.body_masks[meta.id1 as usize]
-                } else {
-                    0
-                };
-                let mask2 = if !is_fixed2 {
-                    self.body_masks[meta.id2 as usize]
-                } else {
-                    0
-                };
-                let conflicts = mask1 | mask2;
-                let conflictfree_targets = !(conflicts & occupied_mask);
-                let conflictfree_occupied_targets = conflictfree_targets & occupied_mask;
-
-                let target_index = if conflictfree_occupied_targets != 0 {
-                    // Try to fill partial WContacts first.
-                    conflictfree_occupied_targets.trailing_zeros()
-                } else {
-                    conflictfree_targets.trailing_zeros()
-                };
-
-                if target_index == 128 {
-                    // The interaction conflicts with every bucket we can manage.
-                    self.nongrouped_ref_interactions.push(interaction_r);
-                    continue;
-                }
-
-                let target_mask_bit = 1 << target_index;
-                let bucket = &mut self.ref_bucket_slots[target_index as usize];
-                let bucket_len = &mut self.bucket_len[target_index as usize];
-
-                if *bucket_len as usize == SIMD_LAST_INDEX {
-                    // We completed our group.
-                    bucket[SIMD_LAST_INDEX] = interaction_r;
-                    self.simd_ref_interactions.extend_from_slice(&bucket[..]);
-                    *bucket_len = 0;
-                    occupied_mask &= !target_mask_bit;
-                } else {
-                    bucket[*bucket_len as usize] = interaction_r;
-                    *bucket_len += 1;
-                    occupied_mask |= target_mask_bit;
-                }
-
-                // NOTE: fixed bodies don't transmit forces. Therefore they don't
-                // imply any interaction conflicts.
-                if !is_fixed1 {
-                    self.body_masks[meta.id1 as usize] |= target_mask_bit;
-                }
-                if !is_fixed2 {
-                    self.body_masks[meta.id2 as usize] |= target_mask_bit;
-                }
-            }
-
-            // Flush the partially-filled buckets.
-            for target_index in 0..128 {
-                let bucket_len = self.bucket_len[target_index] as usize;
-                if bucket_len != 0 {
-                    self.nongrouped_ref_interactions
-                        .extend_from_slice(&self.ref_bucket_slots[target_index][..bucket_len]);
-                    self.bucket_len[target_index] = 0;
-                }
-            }
-            self.body_masks.iter_mut().for_each(|e| *e = 0);
-        }
-
-        assert!(
-            self.simd_ref_interactions.len() % SIMD_WIDTH == 0,
-            "Invalid SIMD contact grouping."
-        );
     }
 }

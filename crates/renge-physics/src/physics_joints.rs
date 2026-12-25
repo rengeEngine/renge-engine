@@ -3,7 +3,7 @@
 //! PlaneConstraint and NoCollisionConstraint become rapier generic impulse
 //! joints between the two attachments' assembly bodies (an anchored end hangs
 //! on one fixed `ground` body, its frame in world space). SpringConstraint and
-//! TorsionSpringConstraint push with impulses every substep (`apply_springs`);
+//! TorsionSpringConstraint push every step (drives.rs);
 //! RodConstraint is the rope solver run two-sided (physics_rope.rs).
 //!
 //! The joint frame is each attachment's frame in its body: Classic's axes
@@ -13,11 +13,7 @@
 //! `BallSocketConstraint`, `HingeConstraint`, `UniversalConstraint`, and legacy
 //! `Rotate*` joints disable collisions between their two connected parts while
 //! enabled; the other constraints keep colliding.
-//!
-//! Before this, only ropes and rigid joints existed: a Hinge / BallSocket
-//! bob fell freely (a pendulum fixture).
 use super::*;
-use rp::{GenericJointBuilder, JointAxesMask as Mask, JointAxis as Axis, MotorModel};
 
 const JOINT_CLASSES: [&str; 15] = [
     "HingeConstraint",
@@ -30,9 +26,9 @@ const JOINT_CLASSES: [&str; 15] = [
     "NoCollisionConstraint",
     "SpringConstraint",
     "TorsionSpringConstraint",
-    // (no rapier joint; tracked for the Studio solver's force items, JOINT I.14)
+    // (a force between two attachments, no joint)
     "LineForce",
-    // Non-kinematic AnimationConstraint & legacy 5-DOF hinges (Studio solver)
+    // Non-kinematic AnimationConstraint & legacy 5-DOF hinges
     "AnimationConstraint",
     "Rotate",
     "RotateV",
@@ -41,20 +37,6 @@ const JOINT_CLASSES: [&str; 15] = [
 
 pub(super) fn is_joint_constraint(class: &str) -> bool {
     JOINT_CLASSES.contains(&class)
-}
-
-/// A joint made for a constraint: the bodies it joins and what it was built
-/// from (rebuilt when either changes).
-pub(super) struct LiveJoint {
-    handle: rp::ImpulseJointHandle,
-    bodies: (rp::RigidBodyHandle, rp::RigidBodyHandle),
-    sig: Vec<f32>,
-}
-
-impl LiveJoint {
-    pub(super) fn handle(&self) -> rp::ImpulseJointHandle {
-        self.handle
-    }
 }
 
 /// What the per-frame constraint scans read of each constraint's own properties,
@@ -142,22 +124,6 @@ impl Named {
 struct End {
     body: Option<rp::RigidBodyHandle>,
     frame: rp::Pose,
-    world: rp::Pose,
-}
-
-fn deg(v: f32) -> f32 {
-    v.to_radians()
-}
-
-/// Classic's math.huge limits; rapier wants finite numbers.
-fn fin(v: f32) -> f32 {
-    if v.is_finite() { v.abs() } else { f32::MAX }
-}
-
-fn pose_sig(p: &rp::Pose, out: &mut Vec<f32>) {
-    let t = p.translation;
-    let r = p.rotation;
-    out.extend([t.x, t.y, t.z, r.x, r.y, r.z, r.w]);
 }
 
 impl Physics {
@@ -184,18 +150,17 @@ impl Physics {
             Some(pb) if pb.asm.is_some() => Some(End {
                 body: self.body_of(part),
                 frame: pb.local * local,
-                world,
             }),
             // A Humanoid's part (its own body, physics_humanoid.rs): the attachment in
             // that body's frame. (Studio: the character is one assembly like any other;
             // a mover on it acts on that assembly's body, JOINT I.13 / I.14.)
-            _ if self.studio.is_some() && self.humanoid_body_of(part).is_some() => {
+            _ if self.humanoid_body_of(part).is_some() => {
                 let hb = self.humanoid_body_of(part)?;
                 let bp = *self.world.bodies.get(hb)?.position();
-                Some(End { body: Some(hb), frame: bp.inverse() * world, world })
+                Some(End { body: Some(hb), frame: bp.inverse() * world })
             }
             // Anchored / not simulated: the ground body, in world space.
-            _ => Some(End { body: None, frame: world, world }),
+            _ => Some(End { body: None, frame: world }),
         }
     }
 
@@ -208,379 +173,87 @@ impl Physics {
         self.hums.by_model.get(m)?.parts.iter().find(|p| p.part == r).map(|p| p.collider)
     }
 
-    /// Creates, updates or drops the joints for the joint constraints.
+    /// Reads the NoCollisionConstraints, and forgets constraints that are gone. (The
+    /// other classes are joints: `read_constraints`.)
     pub(super) fn apply_joints(&mut self, doc: &Document) {
-        let has_no_collide = self.studio.as_ref().is_some_and(|sv| !sv.contacts.no_collide.is_empty());
-        if self.joint_cons.is_empty() && self.live_joints.is_empty() && !has_no_collide {
-            return;
-        }
+        self.no_collide.clear();
         let Some(ws) = self.root_of(doc) else { return };
         let cons: Vec<Ref> = self.joint_cons.iter().copied().collect();
-        let mut keep: HashSet<Ref> = HashSet::default();
-        let mut no_collide: rustc_hash::FxHashSet<(u32, u32)> = Default::default();
         for r in cons {
             let Some(class) = doc.class_of(r) else {
                 self.joint_cons.remove(&r);
                 continue;
             };
-            // RENGE_SOLVER=studio: only NoCollisionConstraints are read here; the other
-            // classes are the solver's connectors (studio_constraints, which checks them
-            // itself), so they skip the ancestor walk every frame (CHAR-3, ph_joints).
-            if self.studio.is_some() && class != "NoCollisionConstraint" && is_joint_constraint(&class) {
+            // (The rest skip the ancestor walk every frame; `read_constraints` has its own.)
+            if class != "NoCollisionConstraint" && is_joint_constraint(&class) {
                 continue;
             }
             if !is_joint_constraint(&class) || !doc.is_ancestor(ws, r) {
                 self.joint_cons.remove(&r);
                 continue;
             }
-            if matches!(class.as_str(), "SpringConstraint" | "TorsionSpringConstraint" | "LineForce") {
-                continue; // apply_springs
-            }
-            // RENGE_SOLVER=studio: the constraints are the solver's connectors
-            // (studio_constraints); rapier keeps only NoCollisionConstraint's joint, as
-            // the narrow phase's contact filter.
-            if self.studio.is_some() && class != "NoCollisionConstraint" {
-                continue;
-            }
-            // Studio path: a NoCollisionConstraint removes the contact of its two parts
-            // (ContactStore::no_collide); it is no rapier joint (the collision pipeline
-            // ignores joints).
-            if self.studio.is_some() {
-                // (Enabled, Part0, Part1 kept: `JointReads`; joint_parts' parts must exist.)
-                let (enabled, p0, p1) = *self.joint_reads.no_collide.entry(r).or_insert_with(|| {
-                    let raw = |name: &str| ref_prop(doc, r, name);
-                    (bool_prop(doc, r, "Enabled", true), raw("Part0"), raw("Part1"))
-                });
-                if enabled {
-                    let exists = |p: Option<Ref>| p.filter(|p| doc.dom.get_by_ref(*p).is_some());
-                    if let (Some(p0), Some(p1)) = (exists(p0), exists(p1)) {
-                        if let (Some(c0), Some(c1)) = (self.collider_of_part(p0), self.collider_of_part(p1)) {
-                            let (a, b) = (c0.into_raw_parts().0, c1.into_raw_parts().0);
-                            no_collide.insert((a.min(b), a.max(b)));
-                        }
-                    }
-                }
-                continue;
-            }
-            if !bool_prop(doc, r, "Enabled", true) {
-                continue;
-            }
-            let Some((data, b0, b1, sig)) = self.joint_data(doc, r, &class) else { continue };
-            keep.insert(r);
-            let live = self.live_joints.get(&r).filter(|l| {
-                self.world.impulse_joints.get(l.handle).is_some()
+            // (Enabled, Part0, Part1 kept: `JointReads`; joint_parts' parts must exist.)
+            let (enabled, p0, p1) = *self.joint_reads.no_collide.entry(r).or_insert_with(|| {
+                let raw = |name: &str| ref_prop(doc, r, name);
+                (bool_prop(doc, r, "Enabled", true), raw("Part0"), raw("Part1"))
             });
-            match live {
-                Some(l) if l.bodies == (b0, b1) => {
-                    if l.sig.len() != sig.len()
-                        || l.sig.iter().zip(&sig).any(|(a, b)| (a - b).abs() > 1e-4)
-                    {
-                        let h = l.handle;
-                        if let Some(j) = self.world.impulse_joints.get_mut(h, true) {
-                            j.data = data;
-                        }
-                        if let Some(l) = self.live_joints.get_mut(&r) {
-                            l.sig = sig;
-                        }
-                    }
-                }
-                _ => {
-                    if let Some(old) = self.live_joints.remove(&r) {
-                        self.world.impulse_joints.remove(old.handle, true);
-                    }
-                    let handle = self.world.impulse_joints.insert(b0, b1, data, true);
-                    self.live_joints.insert(r, LiveJoint { handle, bodies: (b0, b1), sig });
-                }
-            }
-        }
-        if self.studio.is_some() {
-            // A seated character and its vehicle form a single assembly in Studio
-            // and never collide with each other.
-            for hb in self.hums.by_model.values() {
-                if let Some((seat_part, Some(_))) = hb.seat {
-                    if let Some(body) = self.body_of(seat_part).and_then(|sb| self.world.bodies.get(sb)) {
-                        for hp in &hb.parts {
-                            let a = hp.collider.into_raw_parts().0;
-                            for &sc in body.colliders() {
-                                let b = sc.into_raw_parts().0;
-                                no_collide.insert((a.min(b), a.max(b)));
-                            }
-                        }
+            if enabled {
+                let exists = |p: Option<Ref>| p.filter(|p| doc.dom.get_by_ref(*p).is_some());
+                if let (Some(p0), Some(p1)) = (exists(p0), exists(p1)) {
+                    if let (Some(c0), Some(c1)) = (self.collider_of_part(p0), self.collider_of_part(p1)) {
+                        let (a, b) = (c0.into_raw_parts().0, c1.into_raw_parts().0);
+                        self.no_collide.insert((a.min(b), a.max(b)));
                     }
                 }
             }
         }
-        if let Some(sv) = self.studio.as_mut() {
-            sv.contacts.no_collide = no_collide;
-        }
-        let gone: Vec<Ref> = self.live_joints.keys().filter(|r| !keep.contains(r)).copied().collect();
-        for r in gone {
-            if let Some(old) = self.live_joints.remove(&r) {
-                self.world.impulse_joints.remove(old.handle, true);
+        // A seated character and its vehicle form a single assembly and never
+        // collide with each other.
+        for hb in self.hums.by_model.values() {
+            if let Some((seat_part, Some(_))) = hb.seat {
+                if let Some(body) = self.body_of(seat_part).and_then(|sb| self.world.bodies.get(sb)) {
+                    for hp in &hb.parts {
+                        let a = hp.collider.into_raw_parts().0;
+                        for &sc in body.colliders() {
+                            let b = sc.into_raw_parts().0;
+                            self.no_collide.insert((a.min(b), a.max(b)));
+                        }
+                    }
+                }
             }
         }
     }
 
-    /// The rapier joint for a constraint, its bodies and its signature.
-    fn joint_data(
-        &mut self,
-        doc: &Document,
-        r: Ref,
-        class: &str,
-    ) -> Option<(rp::GenericJoint, rp::RigidBodyHandle, rp::RigidBodyHandle, Vec<f32>)> {
-        let (e0, e1) = if class == "NoCollisionConstraint" {
-            // Part0 / Part1: two bodies that don't touch each other.
-            let p0 = joint_parts(doc, r).map(|p| p.0)?;
-            let p1 = joint_parts(doc, r).map(|p| p.1)?;
-            let b0 = self.body_of(p0);
-            let b1 = self.body_of(p1);
-            (
-                End { body: b0, frame: rp::Pose::IDENTITY, world: rp::Pose::IDENTITY },
-                End { body: b1, frame: rp::Pose::IDENTITY, world: rp::Pose::IDENTITY },
-            )
-        } else {
-            let a0 = ref_prop(doc, r, "Attachment0")?;
-            let a1 = ref_prop(doc, r, "Attachment1")?;
-            (self.joint_end(doc, a0)?, self.joint_end(doc, a1)?)
-        };
-        // Nothing to hold: both fixed, or one assembly.
-        if e0.body.is_none() && e1.body.is_none() || e0.body == e1.body {
-            return None;
-        }
-        let e = |name: &str| enum_u32(doc.prop(r, name));
-        let n = |name: &str, d: f32| num(doc, r, name, d);
-        let on = |name: &str| bool_prop(doc, r, name, false);
-        let mut sig = Vec::new();
-        pose_sig(&e0.frame, &mut sig);
-        pose_sig(&e1.frame, &mut sig);
-        let mut j = match class {
-            "HingeConstraint" => GenericJointBuilder::new(Mask::LOCKED_REVOLUTE_AXES).contacts_enabled(false),
-            "BallSocketConstraint" => GenericJointBuilder::new(Mask::LOCKED_SPHERICAL_AXES).contacts_enabled(false),
-            "PrismaticConstraint" => GenericJointBuilder::new(Mask::LOCKED_PRISMATIC_AXES),
-            "CylindricalConstraint" => GenericJointBuilder::new(
-                Mask::LIN_Y | Mask::LIN_Z | Mask::ANG_Y | Mask::ANG_Z,
-            ),
-            "UniversalConstraint" => GenericJointBuilder::new(Mask::LIN_AXES | Mask::ANG_X).contacts_enabled(false),
-            "PlaneConstraint" | "Plane" => GenericJointBuilder::new(Mask::LIN_X),
-            "NoCollisionConstraint" => GenericJointBuilder::new(Mask::empty()).contacts_enabled(false),
-            _ => return None,
-        }
-        .local_frame1(e0.frame)
-        .local_frame2(e1.frame);
-        // ActuatorType: None 0, Motor 1, Servo 2.
-        let actuate = |j: GenericJointBuilder,
-                           axis: Axis,
-                           kind: Option<u32>,
-                           vel: f32,
-                           motor_max: f32,
-                           target: f32,
-                           resp: f32,
-                           servo_max: f32,
-                           sig: &mut Vec<f32>| {
-            sig.extend([kind.unwrap_or(0) as f32, vel, motor_max, target, resp, servo_max]);
-            match kind {
-                Some(1) => j
-                    .motor_model(axis, MotorModel::ForceBased)
-                    .motor_velocity(axis, vel, 1e5)
-                    .motor_max_force(axis, fin(motor_max)),
-                Some(2) => j
-                    .motor_model(axis, MotorModel::AccelerationBased)
-                    // Critically damped at the responsiveness.
-                    .motor_position(axis, target, resp * resp * 0.25, resp)
-                    .motor_max_force(axis, fin(servo_max)),
-                _ => j,
-            }
-        };
-        match class {
-            "HingeConstraint" => {
-                if on("LimitsEnabled") {
-                    let (lo, hi) = (deg(n("LowerAngle", -45.0)), deg(n("UpperAngle", 45.0)));
-                    sig.extend([lo, hi]);
-                    j = j.limits(Axis::AngX, [lo.min(hi), hi.max(lo)]);
-                }
-                j = actuate(
-                    j,
-                    Axis::AngX,
-                    e("ActuatorType"),
-                    n("AngularVelocity", 0.0),
-                    n("MotorMaxTorque", 0.0),
-                    deg(n("TargetAngle", 0.0)),
-                    n("AngularResponsiveness", 45.0),
-                    n("ServoMaxTorque", 0.0),
-                    &mut sig,
-                );
-            }
-            "BallSocketConstraint" => {
-                if on("LimitsEnabled") {
-                    let a = deg(n("UpperAngle", 45.0)).abs();
-                    sig.push(a);
-                    j = j.limits(Axis::AngY, [-a, a]).limits(Axis::AngZ, [-a, a]);
-                }
-                if on("TwistLimitsEnabled") {
-                    let (lo, hi) = (deg(n("TwistLowerAngle", -45.0)), deg(n("TwistUpperAngle", 45.0)));
-                    sig.extend([lo, hi]);
-                    j = j.limits(Axis::AngX, [lo.min(hi), hi.max(lo)]);
-                }
-                let friction = n("MaxFrictionTorque", 0.0);
-                if friction > 0.0 {
-                    sig.push(friction);
-                    for axis in [Axis::AngX, Axis::AngY, Axis::AngZ] {
-                        j = j
-                            .motor_model(axis, MotorModel::ForceBased)
-                            .motor_velocity(axis, 0.0, 1e5)
-                            .motor_max_force(axis, fin(friction));
-                    }
-                }
-            }
-            "PrismaticConstraint" | "CylindricalConstraint" => {
-                if on("LimitsEnabled") {
-                    let (lo, hi) = (n("LowerLimit", 0.0), n("UpperLimit", 5.0));
-                    sig.extend([lo, hi]);
-                    j = j.limits(Axis::LinX, [lo.min(hi), hi.max(lo)]);
-                }
-                j = actuate(
-                    j,
-                    Axis::LinX,
-                    e("ActuatorType"),
-                    n("Velocity", 0.0),
-                    n("MotorMaxForce", 0.0),
-                    n("TargetPosition", 0.0),
-                    n("LinearResponsiveness", 45.0),
-                    n("ServoMaxForce", 0.0),
-                    &mut sig,
-                );
-                if class == "CylindricalConstraint" {
-                    if on("AngularLimitsEnabled") {
-                        let (lo, hi) = (deg(n("LowerAngle", -45.0)), deg(n("UpperAngle", 45.0)));
-                        sig.extend([lo, hi]);
-                        j = j.limits(Axis::AngX, [lo.min(hi), hi.max(lo)]);
-                    }
-                    j = actuate(
-                        j,
-                        Axis::AngX,
-                        e("AngularActuatorType"),
-                        n("AngularVelocity", 0.0),
-                        n("MotorMaxTorque", 0.0),
-                        deg(n("TargetAngle", 0.0)),
-                        n("AngularResponsiveness", 45.0),
-                        n("ServoMaxTorque", 0.0),
-                        &mut sig,
-                    );
-                }
-            }
-            "UniversalConstraint" => {
-                if on("LimitsEnabled") {
-                    let a = deg(n("MaxAngle", 45.0)).abs();
-                    sig.push(a);
-                    j = j.limits(Axis::AngY, [-a, a]).limits(Axis::AngZ, [-a, a]);
-                }
-            }
-            _ => {}
-        }
-        let g = if e0.body.is_none() || e1.body.is_none() { Some(self.ground()) } else { None };
-        let b0 = e0.body.or(g)?;
-        let b1 = e1.body.or(g)?;
-        Some((j.build(), b0, b1, sig))
-    }
-
-    /// SpringConstraint and TorsionSpringConstraint: forces for one substep.
-    pub(super) fn apply_springs(&mut self, doc: &Document, _h: f32) {
-        if self.joint_cons.is_empty() || self.studio.is_some() {
+    /// Gives the pairs that don't collide to the solver.
+    fn publish_no_collide(&mut self) {
+        if self.stepping.no_collide == self.no_collide {
             return;
         }
-        let springs: Vec<Ref> = self
-            .joint_cons
-            .iter()
-            .copied()
-            .filter(|r| {
-                doc.class_of(*r)
-                    .is_some_and(|c| c == "SpringConstraint" || c == "TorsionSpringConstraint")
-            })
-            .collect();
-        for r in springs {
-            if !bool_prop(doc, r, "Enabled", true) {
-                continue;
+        let of = |pairs: &rustc_hash::FxHashSet<(u32, u32)>| -> HashSet<u32> { pairs.iter().flat_map(|p| [p.0, p.1]).collect() };
+        let (was, now) = (of(&self.stepping.no_collide), of(&self.no_collide));
+        // (Rapier asks the hook only about colliders that say so. One flagged for
+        // another reason too is flagged again by it.)
+        for &c in was.symmetric_difference(&now) {
+            if let Some((_, h)) = self.world.colliders.get_unknown_gen(c) {
+                let Some(co) = self.world.colliders.get_mut(h) else { continue };
+                let hook = rp::ActiveHooks::FILTER_CONTACT_PAIRS;
+                co.set_active_hooks(if now.contains(&c) || co.user_data & hum_body::CHARACTER_FLAG != 0 { co.active_hooks() | hook } else { co.active_hooks() - hook });
             }
-            let (Some(a0), Some(a1)) = (ref_prop(doc, r, "Attachment0"), ref_prop(doc, r, "Attachment1")) else {
-                continue;
-            };
-            let (Some(e0), Some(e1)) = (self.joint_end(doc, a0), self.joint_end(doc, a1)) else {
-                continue;
-            };
-            if e0.body == e1.body {
-                continue;
-            }
-            let p0 = e0.world.translation;
-            let p1 = e1.world.translation;
-            let class = doc.class_of(r).unwrap_or_default();
-            let n = |name: &str, d: f32| num(doc, r, name, d);
-            let vel = |b: Option<rp::RigidBodyHandle>, p: rp::Vector| {
-                b.and_then(|b| self.world.bodies.get(b))
-                    .map(|b| b.velocity_at_point(p))
-                    .unwrap_or(rp::Vector::ZERO)
-            };
-            let angvel = |b: Option<rp::RigidBodyHandle>| {
-                b.and_then(|b| self.world.bodies.get(b))
-                    .map(|b| b.angvel())
-                    .unwrap_or(rp::Vector::ZERO)
-            };
-            if class == "SpringConstraint" {
-                let d = p1 - p0;
-                let len = d.length();
-                if len < 1e-6 {
-                    continue;
-                }
-                let dir = d / len;
-                // Stretch pulls the ends together; damping opposes separation.
-                let sep = (vel(e1.body, p1) - vel(e0.body, p0)).dot(dir);
-                let mut f = n("Stiffness", 0.0) * (len - n("FreeLength", 1.0)) + n("Damping", 0.0) * sep;
-                let max = fin(n("MaxForce", f32::INFINITY));
-                f = f.clamp(-max, max);
-                // A force over the step (cleared by the next apply_movers), so
-                // gravity and the spring integrate together.
-                let force = dir * f;
-                if std::env::var_os("RENGE_SPRING_DEBUG").is_some() {
-                    eprintln!("SPRING step={} len={len:.4} sep={sep:.4} f={f:.1} bodies {:?} {:?} m1={:?} v1={:?}", self.steps, e0.body.is_some(), e1.body.is_some(),
-                        e1.body.and_then(|b| self.world.bodies.get(b)).map(|b| b.mass()), e1.body.and_then(|b| self.world.bodies.get(b)).map(|b| b.linvel().y));
-                }
-                for (b, p, s) in [(e0.body, p0, 1.0), (e1.body, p1, -1.0)] {
-                    if let Some(bh) = b {
-                        if let Some(b) = self.world.bodies.get_mut(bh) {
-                            b.add_force_at_point(force * s, p, true);
-                            self.pushed.insert(bh);
-                        }
-                    }
-                }
-            } else {
-                // TorsionSpring: turns Attachment1's Y back to Attachment0's
-                // about their X axes.
-                let x0 = e0.world.rotation * rp::Vector::X;
-                let y0 = e0.world.rotation * rp::Vector::Y;
-                let y1 = e1.world.rotation * rp::Vector::Y;
-                let y1p = (y1 - x0 * y1.dot(x0)).normalize_or_zero();
-                if y1p == rp::Vector::ZERO {
-                    continue;
-                }
-                let angle = y0.cross(y1p).dot(x0).atan2(y0.dot(y1p));
-                let w = (angvel(e1.body) - angvel(e0.body)).dot(x0);
-                let mut t = -n("Stiffness", 0.0) * angle - n("Damping", 0.0) * w;
-                let max = fin(n("MaxTorque", f32::INFINITY));
-                t = t.clamp(-max, max);
-                let torque = x0 * t;
-                for (b, s) in [(e0.body, -1.0), (e1.body, 1.0)] {
-                    if let Some(bh) = b {
-                        if let Some(b) = self.world.bodies.get_mut(bh) {
-                            b.add_torque(torque * s, true);
-                            self.pushed.insert(bh);
-                        }
-                    }
+        }
+        // (A pair at rest asleep is not looked at again until something wakes it.)
+        for &(a, b) in self.stepping.no_collide.symmetric_difference(&self.no_collide) {
+            for c in [a, b] {
+                let body = self.world.colliders.get_unknown_gen(c).and_then(|(c, _)| c.parent());
+                if let Some(b) = body.and_then(|b| self.world.bodies.get_mut(b)).filter(|b| b.is_dynamic()) {
+                    b.wake_up(true);
                 }
             }
         }
+        self.stepping.no_collide.clone_from(&self.no_collide);
     }
 }
 
-/// Studio solver path (RENGE_SOLVER=studio): the constraint Instances as
+/// The constraint Instances as
 /// Studio's connectors (crates/renge-physics/src/solver/joints, JOINT I). Every frame each tracked
 /// constraint's properties and attachments are read into a `Desc`; the solver keeps
 /// one connector set per Instance (kept impulses survive property changes).
@@ -598,7 +271,7 @@ fn studio_end(e: &End) -> solver_joints::End {
 use crate::solver::joints as solver_joints;
 use solver_joints::instance::Class as SClass;
 
-/// The last frame's connector descriptions (`studio_constraints`' change tracking).
+/// The last frame's connector descriptions (`read_constraints`' change tracking).
 pub(super) struct SjCache {
     sig: (u64, usize, usize),
     refs: Vec<Ref>,
@@ -660,10 +333,7 @@ fn doc_order_cmp(dom: &rbx_dom_weak::WeakDom, ws: Ref, a: Ref, b: Ref) -> std::c
 }
 
 impl Physics {
-    pub(super) fn studio_constraints(&mut self, doc: &Document, marks: doc::Marks) {
-        if self.studio.is_none() {
-            return;
-        }
+    pub(super) fn read_constraints(&mut self, doc: &Document, marks: doc::Marks) {
         let Some(ws) = self.root_of(doc) else { return };
         let mut seen: HashSet<Ref> = HashSet::default();
         let mut refs: Vec<Ref> = self
@@ -869,73 +539,25 @@ impl Physics {
                 c
             }
         };
-        // Seated characters on dynamic seats: a rigid 6-DOF weld between the seat
-        // assembly and the character body (matching Studio's merged assembly).
-        let seat_welds: Vec<(Ref, solver_joints::Desc)> = self
-            .hums
-            .by_model
-            .iter()
-            .filter_map(|(&model, hb)| {
-                let Some((seat_part, Some(_))) = hb.seat else { return None };
-                let sb = self.body_of(seat_part)?;
-                if !self.world.bodies.get(sb).is_some_and(|b| b.is_dynamic()) {
-                    return None;
-                }
-                let t = hb.seat_local.translation;
-                let q = hb.seat_local.rotation;
-                let a = solver_joints::End {
-                    body: Some(sb),
-                    pos: Vec3::new(t.x, t.y, t.z),
-                    rot: Mat3::from_quat(Quat::from_xyzw(q.x, q.y, q.z, q.w)),
-                    mass: 0.0,
-                };
-                let b = solver_joints::End {
-                    body: Some(hb.body),
-                    pos: Vec3::ZERO,
-                    rot: Mat3::IDENTITY,
-                    mass: 0.0,
-                };
-                Some((model, solver_joints::Desc { class: SClass::Fixed, a, b, in_world: true }))
-            })
-            .collect();
         drop(_descs);
-        let Some(sv) = self.studio.as_mut() else { return };
-        sv.joints.begin_sync();
-        let changed: HashSet<usize> = if full { (0..c.refs.len()).collect() } else { dirty.iter().copied().collect() };
-        for (i, (r, d)) in c.refs.iter().zip(&c.descs).enumerate() {
-            let Some(d) = d else { continue };
-            if changed.contains(&i) {
-                for body in sv.joints.upsert(*r, d, wake_joints.contains(r)).into_iter().flatten() {
-                    sv.property_wake(body);
-                }
-            } else {
-                sv.joints.keep(*r);
-            }
-        }
-        for (r, d) in &self.hums.foreign_descs {
-            for body in sv.joints.upsert(*r, d, true).into_iter().flatten() {
-                sv.property_wake(body);
-            }
-        }
+        self.no_collide.extend(c.no_collide_pairs.iter().flatten().copied());
         for art in self.hums.articulated.values() {
-            for (r, d) in &art.synth_studio_descs {
-                for body in sv.joints.upsert(*r, d, true).into_iter().flatten() {
-                    sv.property_wake(body);
-                }
+            self.no_collide.extend(art.synth_no_collide.iter().copied());
+        }
+        self.publish_no_collide();
+        let mut drives = std::mem::take(&mut self.drives);
+        drives.begin();
+        if !c.refs.is_empty() || !self.hums.foreign_descs.is_empty() {
+            let ground = self.ground();
+            for (r, d) in c.refs.iter().zip(&c.descs).filter_map(|(r, d)| Some((r, d.as_ref()?))) {
+                drives.put(&mut self.world, *r, d, ground);
+            }
+            for (r, d) in &self.hums.foreign_descs {
+                drives.put(&mut self.world, *r, d, ground);
             }
         }
-        for (r, d) in &seat_welds {
-            for body in sv.joints.upsert(*r, d, true).into_iter().flatten() {
-                sv.property_wake(body);
-            }
-        }
-        for body in sv.joints.end_sync() {
-            sv.property_wake(body);
-        }
-        sv.contacts.no_collide.extend(c.no_collide_pairs.iter().flatten().copied());
-        for art in self.hums.articulated.values() {
-            sv.contacts.no_collide.extend(art.synth_no_collide.iter().copied());
-        }
+        drives.end(&mut self.world);
+        self.drives = drives;
         c.sig = sig;
         self.sj_cache = Some(c);
     }
@@ -1733,14 +1355,13 @@ impl Physics {
             Some(pb) if pb.asm.is_some() => End {
                 body: self.body_of(part),
                 frame: pb.local * local,
-                world,
             },
-            _ if self.studio.is_some() && self.humanoid_body_of(part).is_some() => {
+            _ if self.humanoid_body_of(part).is_some() => {
                 let hb = self.humanoid_body_of(part)?;
                 let bp = *self.world.bodies.get(hb)?.position();
-                End { body: Some(hb), frame: bp.inverse() * world, world }
+                End { body: Some(hb), frame: bp.inverse() * world }
             }
-            _ => End { body: None, frame: world, world },
+            _ => End { body: None, frame: world },
         };
         let mut s = studio_end(&e);
         s.mass = self
@@ -1981,7 +1602,7 @@ mod tests {
             let marks = p.journal.take_joints(doc);
             p.joint_reads.forget(&marks);
             p.apply_joints(doc);
-            p.studio_constraints(doc, marks);
+            p.read_constraints(doc, marks);
             let cache = p.sj_cache.as_ref().unwrap();
             for r in joints {
                 let i = cache.refs.iter().position(|&v| v == r).unwrap();
@@ -2010,7 +1631,7 @@ mod tests {
             let marks = p.journal.take_joints(doc);
             p.joint_reads.forget(&marks);
             p.apply_joints(doc);
-            p.studio_constraints(doc, marks);
+            p.read_constraints(doc, marks);
         }
         fn desc(p: &Physics, r: Ref) -> &solver_joints::Desc {
             let cache = p.sj_cache.as_ref().unwrap();
@@ -2090,10 +1711,10 @@ mod tests {
         p.skip.remove(&top);
         p.queued.insert(top);
         refresh(&mut p, &mut doc);
-        assert_eq!(p.studio.as_ref().unwrap().contacts.no_collide.len(), 1);
+        assert_eq!(p.no_collide.len(), 1);
         doc.set_prop_live(filter, "Enabled".into(), false.into());
         refresh(&mut p, &mut doc);
-        assert!(p.studio.as_ref().unwrap().contacts.no_collide.is_empty());
+        assert!(p.no_collide.is_empty());
     }
 
     #[test]
@@ -2218,9 +1839,7 @@ mod tests {
                 .map(|body| body.linvel().length())
                 .unwrap();
             assert!(vel < 0.2, "{class}: overlapping connected part jittered: v={vel}");
-            if let Some(sv) = &p.studio {
-                assert!(!sv.contacts.no_collide.is_empty(), "{class}: expected no_collide pair while enabled");
-            }
+            assert!(!p.no_collide.is_empty(), "{class}: expected no_collide pair while enabled");
 
             // Disabling the constraint must remove the pair from no_collide and restore contacts.
             doc.set_prop_live(con, "Enabled".into(), false.into());
@@ -2228,9 +1847,7 @@ mod tests {
                 p.sync(&mut doc);
                 p.step(&mut doc, 1.0 / 60.0);
             }
-            if let Some(sv) = &p.studio {
-                assert!(sv.contacts.no_collide.is_empty(), "{class}: disabled constraint kept no_collide pair");
-            }
+            assert!(p.no_collide.is_empty(), "{class}: disabled constraint kept no_collide pair");
             let after = pos(&doc, bob);
             assert!(
                 after.z > 0.7 || after.y < 299.5,
@@ -2272,9 +1889,7 @@ mod tests {
                 p.sync(&mut doc);
                 p.step(&mut doc, 1.0 / 60.0);
             }
-            if let Some(sv) = &p.studio {
-                assert!(sv.contacts.no_collide.is_empty(), "{class} must not disable collisions");
-            }
+            assert!(p.no_collide.is_empty(), "{class} must not disable collisions");
             // Contact separation pushes Bob out along +X past the overlap.
             let after = pos(&doc, bob);
             assert!(

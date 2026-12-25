@@ -34,7 +34,7 @@ blake3 = "1"
 chrono = { version = "0.4.35", default-features = false, features = ["clock"] }
 zstd = "0.13"
 # geometry_ops' convex hull (rapier's parry).
-rapier3d = { version = "0.36", features = ["parallel", "profiler"] }
+rapier3d = { version = "0.36", features = ["parallel", "profiler", "enhanced-determinism"] }
 renge-account = { path = "../renge-account" }
 # gui.rs hinted_ellipsis: TextTruncate's ellipsis advances by its hinted
 # width (the skrifa epaint already shapes and draws with).

@@ -64,12 +64,26 @@ pub struct Collider {
     pub(crate) deformable_mesh_ref: Option<crate::dynamics::SoftMeshRef>,
     /// User-defined data associated to this collider.
     pub user_data: u128,
+    /// (renge) Where this collider's contacts come in the solver's order: see
+    /// [`ColliderBuilder::solve_order`].
+    pub(crate) solve_order: u64,
 }
 
 impl Collider {
     pub(crate) fn reset_internal_references(&mut self) {
         self.changes = ColliderChanges::all();
         self.deformable_mesh_ref = None;
+    }
+
+    /// (renge) See [`ColliderBuilder::solve_order`].
+    pub fn solve_order(&self) -> u64 {
+        self.solve_order
+    }
+
+    /// (renge) Sets [`ColliderBuilder::solve_order`]; the pairs this collider is in already
+    /// keep the place they have.
+    pub fn set_solve_order(&mut self, order: u64) {
+        self.solve_order = order;
     }
 
     /// The soft-body collision mesh this collider is associated to, if any.
@@ -179,6 +193,7 @@ impl Collider {
             flags,
             contact_force_event_threshold,
             user_data,
+            solve_order,
             contact_skin,
             deformable_mesh_ref: _soft_mesh, // The soft-body markers belong to the collider's identity.
         } = other;
@@ -193,6 +208,7 @@ impl Collider {
         self.material = *material;
         self.contact_force_event_threshold = *contact_force_event_threshold;
         self.user_data = *user_data;
+        self.solve_order = *solve_order;
         self.flags = *flags;
         self.changes = ColliderChanges::all();
         self.contact_skin = *contact_skin;
@@ -740,6 +756,8 @@ pub struct ColliderBuilder {
     pub active_events: ActiveEvents,
     /// The user-data of the collider being built.
     pub user_data: u128,
+    /// (renge) See [`ColliderBuilder::solve_order`].
+    pub solve_order: u64,
     /// The collision groups for the collider being built.
     pub collision_groups: InteractionGroups,
     /// The solver groups for the collider being built.
@@ -769,6 +787,7 @@ impl ColliderBuilder {
             position: Pose::IDENTITY,
             is_sensor: false,
             user_data: 0,
+            solve_order: 0,
             collision_groups: InteractionGroups::all(),
             solver_groups: InteractionGroups::all(),
             friction_combine_rule: CoefficientCombineRule::Average,
@@ -1233,6 +1252,15 @@ impl ColliderBuilder {
         self
     }
 
+    /// (renge) Where this collider's contacts come in the solver's order. Worlds whose
+    /// colliders carry the same numbers solve the same contacts in the same order,
+    /// whatever order the colliders were inserted in and whatever else is around.
+    /// 0: by the collider's handle.
+    pub fn solve_order(mut self, order: u64) -> Self {
+        self.solve_order = order;
+        self
+    }
+
     /// Sets which collision groups this collider belongs to and can interact with.
     ///
     /// Use this to control what can collide with what (like collision layers).
@@ -1540,6 +1568,7 @@ impl ColliderBuilder {
             contact_skin: self.contact_skin,
             deformable_mesh_ref: None,
             user_data: self.user_data,
+            solve_order: self.solve_order,
         }
     }
 }

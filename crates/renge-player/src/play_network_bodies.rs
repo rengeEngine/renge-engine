@@ -5,7 +5,6 @@
 use super::*;
 use renge_engine::runtime::domains::world::part::{with_graph, Graph};
 use renge_physics::physics::client::MeshProof;
-use renge_physics::solver::{self, SolverKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -182,14 +181,10 @@ impl JointSpec {
         };
         let on = |name: &str| matches!(d.prop(joint, name), Some(Variant::Bool(true)));
         let en = |name: &str| doc::enum_u32(d.prop(joint, name)).unwrap_or(0);
-        let studio = solver::kind() == SolverKind::Studio;
         let inf = f32::INFINITY;
         let kind = match d.class_of(joint)?.as_str() {
             "RopeConstraint" => {
                 let winch = on("WinchEnabled");
-                if winch && !studio {
-                    return None;
-                }
                 JointKind::Rope {
                     length: num("Length", 5.0)?,
                     restitution: num("Restitution", 0.0)?,
@@ -200,7 +195,7 @@ impl JointSpec {
                     winch_target: num("WinchTarget", 5.0)?,
                 }
             }
-            "HingeConstraint" if studio => JointKind::Hinge {
+            "HingeConstraint" => JointKind::Hinge {
                 actuator: en("ActuatorType"),
                 limits: on("LimitsEnabled"),
                 lower: num("LowerAngle", -45.0)?,
@@ -214,7 +209,7 @@ impl JointSpec {
                 motor_max_acc: num("MotorMaxAcceleration", inf)?,
                 servo_max_torque: num("ServoMaxTorque", 0.0)?,
             },
-            "BallSocketConstraint" if studio => JointKind::BallSocket {
+            "BallSocketConstraint" => JointKind::BallSocket {
                 limits: on("LimitsEnabled"),
                 twist_limits: on("TwistLimitsEnabled"),
                 upper: num("UpperAngle", 45.0)?,
@@ -223,7 +218,7 @@ impl JointSpec {
                 restitution: num("Restitution", 0.0)?,
                 max_friction: num("MaxFrictionTorque", 0.0)?,
             },
-            "PrismaticConstraint" if studio => JointKind::Prismatic {
+            "PrismaticConstraint" => JointKind::Prismatic {
                 actuator: en("ActuatorType"),
                 limits: on("LimitsEnabled"),
                 lower: num("LowerLimit", 0.0)?,
@@ -237,7 +232,7 @@ impl JointSpec {
                 motor_max_acc: num("MotorMaxAcceleration", inf)?,
                 servo_max_force: num("ServoMaxForce", 0.0)?,
             },
-            "CylindricalConstraint" if studio => JointKind::Cylindrical {
+            "CylindricalConstraint" => JointKind::Cylindrical {
                 actuator: en("ActuatorType"),
                 limits: on("LimitsEnabled"),
                 lower: num("LowerLimit", 0.0)?,
@@ -264,13 +259,13 @@ impl JointSpec {
                 ang_servo_max_torque: num("ServoMaxTorque", 0.0)?,
                 inclination: num("InclinationAngle", 0.0)?,
             },
-            "RodConstraint" if studio => JointKind::Rod {
+            "RodConstraint" => JointKind::Rod {
                 length: num("Length", 5.0)?,
                 limits: on("LimitsEnabled"),
                 limit0: num("LimitAngle0", 90.0)?,
                 limit1: num("LimitAngle1", 90.0)?,
             },
-            "SpringConstraint" if studio => JointKind::Spring {
+            "SpringConstraint" => JointKind::Spring {
                 stiffness: num("Stiffness", 0.0)?,
                 damping: num("Damping", 0.0)?,
                 free_length: num("FreeLength", 1.0)?,
@@ -1229,11 +1224,6 @@ mod tests {
         let mut host = Host::default();
         let mut changes = Vec::new();
         let grants = host.publish(s, &mut changes);
-        if solver::kind() != SolverKind::Studio {
-            assert!(!host.holds(part));
-            assert!(!grants.iter().any(|g| g.id == id));
-            return;
-        }
         let decoded: Vec<Grant> = decode(&encode(&grants).unwrap()).unwrap();
         let original = decoded.iter().find(|g| g.id == id).unwrap();
         assert_eq!(original.joints.len(), 1);
@@ -1349,9 +1339,6 @@ mod tests {
 
     #[test]
     fn network_ownership_multi_body_articulated_chain_delegates_and_recovers() {
-        if solver::kind() != SolverKind::Studio {
-            return;
-        }
         let mut game = Game::new(None);
         game.fixed_dt = Some(1.0 / 60.0);
         game.start_play_joined();

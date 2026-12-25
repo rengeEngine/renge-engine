@@ -35,7 +35,7 @@ use renge_core::terrain;
 use crate::physics_mesh;
 use crate::query_shapes;
 use crate::solver::body::NONE;
-use crate::solver::dual::{ctype, BodyRec, ConnSrc, DualBatch, LevelCfg, MassRec};
+use crate::solver::dual::{ctype, BodyRec, DualBatch, LevelCfg, MassRec};
 use crate::solver::joints::dual_rows::{self, Orient};
 use crate::solver::joints::instance::{Class, CylAngular, Desc, End, Inst};
 use crate::solver::joints::{Ctx, JointCfg, Kind, Pose, Rec, MAX_ROWS};
@@ -342,8 +342,6 @@ fn ik_joint_cfg(max_lin: f32, orient_max_deg: f32) -> JointCfg {
     jcfg.lin_frac = 1.0;
     jcfg.midpoint_lever = false;
     jcfg.warm_start = false;
-    jcfg.adapt_scale_v = false;
-    jcfg.adapt_scale_p = false;
     jcfg.compliance_v = 1e-5;
     jcfg.compliance_p = 1e-5;
     jcfg
@@ -796,7 +794,6 @@ impl IkDragger {
                 let rec = BodyRec {
                     vf: Vec3::ZERO,
                     wf: Vec3::ZERO,
-                    r: asm.pose.rot,
                     x: asm.pose.pos,
                     v0: Vec3::ZERO,
                     w0: Vec3::ZERO,
@@ -821,7 +818,7 @@ impl IkDragger {
                 let cx = Ctx { ra: &ra_drag, rb: &rb_world, pa: &pa_drag, pb: &pb_world, cfg: &jcfg, h: cfg.dt, gs: None, lam0: [0.0; MAX_ROWS] };
                 let rows = self.batch.begin(&[(0.0, 0.0, 1.0, 1.0); 3], &cfg);
                 dual_rows::ball_in_socket(rows, &cx, self.handle_rel.pos, target_cf.pos, false);
-                self.batch.commit(ctype::JOINT, key, [dragged_local, NONE], 3, 0b111, [c_pos, c_pos], ConnSrc::Joint(0));
+                self.batch.commit(ctype::JOINT, key, [dragged_local, NONE], 3, 0b111, [c_pos, c_pos]);
                 key += 1;
             }
 
@@ -845,12 +842,12 @@ impl IkDragger {
                 };
                 let rows = self.batch.begin(&[(0.0, 0.0, 1.0, 1.0); 3], &cfg);
                 dual_rows::orientation(rows, &cx, &mut orient);
-                self.batch.commit(ctype::JOINT, key, [dragged_local, NONE], 3, 0b111, [c_rot, c_rot], ConnSrc::Joint(1));
+                self.batch.commit(ctype::JOINT, key, [dragged_local, NONE], 3, 0b111, [c_rot, c_rot]);
                 key += 1;
             }
 
             // 3. Geometric & limit constraints on active assemblies.
-            for (ci, c) in self.constraints.iter_mut().enumerate() {
+            for c in self.constraints.iter_mut() {
                 let la = if c.asm_a == NONE { NONE } else { asm_to_local[c.asm_a as usize] };
                 let lb = if c.asm_b == NONE { NONE } else { asm_to_local[c.asm_b as usize] };
                 if la == NONE && lb == NONE {
@@ -878,20 +875,19 @@ impl IkDragger {
                     let rows = self.batch.begin(&kept_zero[..n_rows], &cfg);
                     conn.build(rows, &cx);
                     self.batch.commit(
-                        conn.dual_type(),
+                        ctype::JOINT,
                         key,
                         [la, lb],
                         conn.n_rows,
                         conn.mask,
                         conn.floor,
-                        ConnSrc::Joint((ci + 2) as u32),
                     );
                     key += 1;
                 }
             }
 
             // 4. Contact rows.
-            for (ci, ct) in contacts.iter().enumerate() {
+            for ct in contacts.iter() {
                 let la = if ct.asm_a == NONE { NONE } else { asm_to_local[ct.asm_a as usize] };
                 let lb = if ct.asm_b == NONE { NONE } else { asm_to_local[ct.asm_b as usize] };
                 if la == NONE && lb == NONE {
@@ -903,7 +899,7 @@ impl IkDragger {
                 // Zero tangential friction in IK position lane keeps sliding crisp and
                 // matches Studio's clean wall-stop without artificial drag drift.
                 contact_rows_dual(rows, ct.p, ct.n, ct.sep, 0.0, 0.0, &ra, &rb, &cfg);
-                self.batch.commit(ctype::CONTACT, key, [la, lb], 3, 0, [0.0, 0.0], ConnSrc::Contact(ci as u32));
+                self.batch.commit(ctype::CONTACT, key, [la, lb], 3, 0, [0.0, 0.0]);
                 key += 1;
             }
 

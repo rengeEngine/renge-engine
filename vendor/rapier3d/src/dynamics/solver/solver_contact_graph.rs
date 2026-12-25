@@ -226,6 +226,14 @@ impl SolverContactGraph {
             })
     }
 
+    /// (renge) The overflow color's list, solved in its order.
+    pub(crate) fn overflow_mut(&mut self) -> &mut [ContactRef] {
+        match self.buckets.get_mut(NUM_SOLVER_COLORS - 1) {
+            Some(list) => list,
+            None => &mut [],
+        }
+    }
+
     /// The generic (multibody-involved) manifold list.
     pub(crate) fn generic(&self) -> &[ContactRef] {
         &self.buckets[GENERIC_BUCKET as usize]

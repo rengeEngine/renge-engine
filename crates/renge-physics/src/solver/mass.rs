@@ -23,7 +23,7 @@ pub struct PartMass {
 
 impl PartMass {
     pub fn inertia(&self) -> Mat3 {
-        super::body::m3::to_glam(&self.i)
+        Mat3::from_cols_array(&self.i).transpose()
     }
 }
 

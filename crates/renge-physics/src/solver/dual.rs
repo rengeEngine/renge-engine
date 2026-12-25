@@ -1,11 +1,8 @@
-//! The legacy solver (`RENGE_SOLVER=studio`): what Studio 0.747 runs while
-//! `workspace.NextGenerationPhysicsSolver` = Default. Every island goes to
-//! "Solve Batch" Studio: rows from connector dispatch
+//! One batch of bodies and connectors solved together (`ik.rs`): rows from connector dispatch
 //! (contacts Studio: rows.rs `contact_rows_dual`; joints: JOINT, slot 10),
 //! two lanes per row solved side by side in f64 (velocity v, position p),
 //! projected Gauss–Seidel over the PGS rows and one sparse-LDL correction of the
-//! bilateral rows. Spec: solver/DUAL.md (cited §n below), the contact rows
-//! solver/DUALROWS.md.
+//! bilateral rows.
 //!
 //! Layout as Studio's working set X (DUAL §0.2): bodies by island-local index
 //! (sim bodies first, then non-sim), the body record (§0.4), the inverse-mass
@@ -20,15 +17,10 @@ use glam::{Mat3, Vec3, Vec4};
 use super::body::NONE;
 use super::rows::DualRow;
 
-/// Position-lane mass exponent (DUAL §0.5, cfg).
-pub(super) const POSITION_MASS_EXPONENT: f32 = 0.3;
-
 /// The per-batch config (cfg = batch; constructor, rescaled for the
 /// batch's level by Studio). Fields used by the legacy path, with source.
 #[derive(Debug, Clone, Copy)]
 pub struct LevelCfg {
-    /// Level L and dt = (f32)L · h (DUAL §0.1 T / Studio; DUALROWS §1.3).
-    pub level: u8,
     pub dt: f32,
     /// cfg+0 = 20 + round(L−1)·min(SimAdaptiveExtraIterations (live 6), 20)
     /// (DUAL §3.6, Studio; base = default 20).
@@ -58,8 +50,6 @@ pub struct LevelCfg {
     /// cfg warm start (ctor 1), cfg store λ (ctor 1).
     pub warm: bool,
     pub store: bool,
-    /// cfg angular damping rate −logf(0.95).
-    pub ang_damp: f32,
     /// cfg SOR on, cfg SOR on for the p lane (ctor 1 / 1; DUAL §2.2 step 3).
     pub sor: bool,
     pub sor_p: bool,
@@ -79,7 +69,6 @@ impl LevelCfg {
         let extra = 6u32.min(20); // FInt SimAdaptiveExtraIterations, live 6 (DUAL §7)
         let sweeps = 20 + ((x - 1.0).round().max(0.0) as u32) * extra;
         LevelCfg {
-            level,
             dt,
             sweeps,
             sweeps_pre: sweeps - 2,
@@ -97,7 +86,6 @@ impl LevelCfg {
             ang_factor: 0.05,
             warm: true,
             store: true,
-            ang_damp: -(0.95f32.ln()),
             sor: true,
             sor_p: true,
             comp_v: 1e-5,
@@ -114,8 +102,7 @@ pub struct BodyRec {
     /// vf, ωf.
     pub vf: Vec3,
     pub wf: Vec3,
-    /// R, x (world centre of mass).
-    pub r: Mat3,
+    /// World centre of mass.
     pub x: Vec3,
     /// v0, ω0.
     pub v0: Vec3,
@@ -141,15 +128,6 @@ pub mod ctype {
     pub const DOUBLE_VEL: u8 = 1;
     pub const TRIPLE_VEL: u8 = 2;
     pub const CONTACT: u8 = 4;
-}
-
-/// Where a connector's result goes after the solve.
-#[derive(Debug, Clone, Copy)]
-pub enum ConnSrc {
-    /// ContactList index (contact.rs).
-    Contact(u32),
-    /// JointList index (joints.rs, lane JOINTS).
-    Joint(u32),
 }
 
 /// The LDL set (DUAL §0.2 "LDL set", X..), public for the LDL
@@ -222,7 +200,6 @@ pub struct DualBatch {
     c_rows: Vec<u8>,
     c_mask: Vec<u8>,
     c_floor: Vec<[f32; 2]>,
-    c_src: Vec<ConnSrc>,
     c_stage: Vec<u32>,
     stage: Vec<DualRow>,
     /// Connector indices in solve order: type, then key (DUAL §1 step 5).
@@ -369,7 +346,6 @@ impl DualBatch {
         self.c_rows.clear();
         self.c_mask.clear();
         self.c_floor.clear();
-        self.c_src.clear();
         self.c_stage.clear();
         self.stage.clear();
         self.order.clear();
@@ -403,7 +379,7 @@ impl DualBatch {
 
     #[inline]
     pub fn body(&self, i: u32) -> BodyRec {
-        if i == NONE { BodyRec { r: Mat3::IDENTITY, ..Default::default() } } else { self.rec[i as usize] }
+        if i == NONE { BodyRec::default() } else { self.rec[i as usize] }
     }
 
     /// Scratch rows for one connector, pre-filled as Studio step 1 does
@@ -433,29 +409,14 @@ impl DualBatch {
     /// pair (island-local, NONE = static), bilateral mask (conn, bit r = row r
     /// goes to the LDL set), compliance floors (conn,), result target.
     #[allow(clippy::too_many_arguments)]
-    pub fn commit(&mut self, ty: u8, key: u64, pair: [u32; 2], rows: u8, mask: u8, floor: [f32; 2], src: ConnSrc) {
+    pub fn commit(&mut self, ty: u8, key: u64, pair: [u32; 2], rows: u8, mask: u8, floor: [f32; 2]) {
         self.c_type.push(ty);
         self.c_key.push(key);
         self.c_pair.push(pair);
         self.c_rows.push(rows);
         self.c_mask.push(mask);
         self.c_floor.push(floor);
-        self.c_src.push(src);
         self.c_stage.push((self.stage.len() - rows as usize) as u32);
-        if crate::solver::step::row_trace() {
-            for r in &self.stage[self.stage.len() - rows as usize..] {
-                eprintln!("row ty {ty} key {key} mask {mask} rhs {:?} lo {:?} hi {:?} jv {:?} jp {:?}", r.rhs, r.lo, r.hi, r.jv, r.jp);
-            }
-        }
-    }
-
-    pub fn conn_count(&self) -> usize {
-        self.c_type.len()
-    }
-
-    /// Rows this batch holds (PGS + LDL), after `prepare`.
-    pub fn row_count(&self) -> usize {
-        self.st.len() + self.ldl.len()
     }
 
     /// "Init Batch Solve" Studio steps 4–10 (DUAL §2): sort the connectors
@@ -634,20 +595,10 @@ impl DualBatch {
             let l = [self.ldl.lambda[r][0] as f32, self.ldl.lambda[r][1] as f32];
             add_lane(&mut self.u, self.ldl.pair[r], l, &self.ldl.w[r]);
         }
-        if crate::solver::step::pose_trace() {
-            for (b, u) in self.u.iter().enumerate() {
-                eprintln!("u warm body {b} dth [{:e} {:e} {:e}] dw [{:e} {:e} {:e}]", u[3], u[7], u[11], u[2], u[6], u[10]);
-            }
-        }
         // 6: cfg+4 + 1 sweeps (bilateral GS in all but the last), no early exit (§3.6).
         let pre = cfg.sweeps_pre;
         for it in 0..=pre {
             self.sweep(it < pre);
-        }
-        if crate::solver::step::pose_trace() {
-            for (b, u) in self.u.iter().enumerate() {
-                eprintln!("u sweeps body {b} dth [{:e} {:e} {:e}] dw [{:e} {:e} {:e}]", u[3], u[7], u[11], u[2], u[6], u[10]);
-            }
         }
         // 7 / §4.3: residual r = rhs − J·u − ε·λ per LDL row, r ← K⁻¹r
         // (applyInverseLDL Studio, JOINTS), λ += r, u += r·W.
@@ -667,11 +618,6 @@ impl DualBatch {
                     let d = [self.ldl.r[r][0] as f32, self.ldl.r[r][1] as f32];
                     add_lane(&mut self.u, self.ldl.pair[r], d, &self.ldl.w[r]);
                 }
-            }
-        }
-        if crate::solver::step::pose_trace() {
-            for (b, u) in self.u.iter().enumerate() {
-                eprintln!("u ldl body {b} dth [{:e} {:e} {:e}] dw [{:e} {:e} {:e}]", u[3], u[7], u[11], u[2], u[6], u[10]);
             }
         }
         // §4.3 step 5: it = cfg+4+1 .. cfg+0 − 1, full sweeps incl. Studio.
@@ -696,7 +642,6 @@ impl DualBatch {
                 ctype::DOUBLE_VEL | ctype::TRIPLE_VEL => self.ball_block(first, rows as usize, pair),
                 _ => {
                     // Group 3 (Levitation Studio): not decoded; no such connector is built.
-                    crate::todo_spec!("DUAL §3.5 / Open 2: the type-3 kernel (Levitation)");
                 }
             }
         }
@@ -795,21 +740,6 @@ impl DualBatch {
             }
             add_lane(&mut self.u, p, dl, &self.ldl.w[r]);
         }
-    }
-
-    /// The connectors in solve order with their results, for the write-back
-    /// (DUAL §5.4 step 5): (src, PGS λ pairs and ω pairs of its PGS rows, LDL λ
-    /// pairs of its LDL rows).
-    pub fn results(&self) -> impl Iterator<Item = (ConnSrc, &[[f64; 8]], &[[f32; 2]], &[[f64; 2]])> + '_ {
-        self.order.iter().map(move |&c| {
-            let c = c as usize;
-            let rows = self.c_rows[c] as usize;
-            let mask = if self.c_type[c] == ctype::JOINT { self.c_mask[c] } else { 0 };
-            let nl = mask.count_ones() as usize;
-            let np = rows - nl;
-            let (p, l) = (self.c_pgs[c] as usize, self.c_ldl[c] as usize);
-            (self.c_src[c], &self.st[p..p + np], &self.omega[p..p + np], &self.ldl.lambda[l..l + nl])
-        })
     }
 }
 

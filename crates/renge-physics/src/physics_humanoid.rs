@@ -61,8 +61,8 @@ pub struct HumBody {
     pub ctl: Option<HumCtl>,
     /// Seated: the seat part and, on a moving seat, the weld's joint.
     pub seat: Option<(Ref, Option<rp::ImpulseJointHandle>)>,
-    /// Local pose of the character root in the moving seat's body frame (used
-    /// by the Studio solver's rigid seat weld).
+    /// Local pose of the character root in the moving seat's body frame (the
+    /// seat weld holds it there).
     pub seat_local: rp::Pose,
     /// Held by an Anchored HumanoidRootPart (`anchor_humanoid`).
     anchored: bool,
@@ -139,10 +139,6 @@ fn parts_untouched(doc: &Document, at: (u64, u64), parts: &[Ref]) -> bool {
         renge_core::doc::Mark::Tree(r) => !parts.contains(&r),
     })
 }
-
-/// World ticks a loose floor keeps the character's level after the character's last
-/// floor reaction reached it (more than a level-4 solve's span; `Hums::floor_levels`).
-const FLOOR_LEVEL_KEEP: u64 = 8;
 
 /// The timestep arbiter's position-correction request (Studio, slot 6,
 /// from the factors Studio writes after each solve, Studio):
@@ -233,6 +229,11 @@ pub(super) fn weights_data(friction_weight: f32, elasticity_weight: f32) -> u128
     (friction_weight.to_bits() as u128) << 32 | elasticity_weight.to_bits() as u128
 }
 
+/// Rapier asks about each pair of a character's (what its client hides from it).
+pub(super) const CHARACTER_HOOKS: rp::ActiveHooks = rp::ActiveHooks::MODIFY_SOLVER_CONTACTS.union(rp::ActiveHooks::FILTER_CONTACT_PAIRS);
+/// In a collider's `user_data`, above the two weights: it is part of a character.
+pub(super) const CHARACTER_FLAG: u128 = 1 << 64;
+
 pub(super) fn weights_of(c: &rp::Collider) -> (f32, f32) {
     let d = c.user_data;
     if d == 0 {
@@ -271,6 +272,7 @@ pub(super) struct OwnerHooks<'a>(
     /// (physics_client_link.rs).
     pub &'a super::client_link::Link,
     pub &'a rustc_hash::FxHashMap<rp::ColliderHandle, Ref>,
+    pub &'a super::stepping::Stepping,
 );
 
 /// Characters between two solves of the timestep arbiter's level 2. Studio
@@ -291,22 +293,14 @@ pub(super) struct OwnerHooks<'a>(
 pub struct MidSolve {
     /// The colliders of those characters.
     colliders: HashSet<rp::ColliderHandle>,
-    /// RENGE_SOLVER=studio (CHAR-3, T11): the other side's stand-ins touch this tick.
-    /// The network interpolator writes a remote assembly's pose once a frame, after the
-    /// frame's ticks (Studio → world dispatch → …
-    /// Studio, STEP §7a), and setPV is a property wake (SLEEP §7.2); the copy is a
-    /// non-sim record at rest otherwise. Measured (Lab B, probes/studio/runs-T11B): the
-    /// client's NPC copy reads its replicated pose before and after every frame's ticks,
-    /// and the character pressed into it ends every frame at vz −9…−11 while moving
-    /// 0.01–0.05 a frame — one tick stopped, then three of the Humanoid's capped push
-    /// (3 × 839 h = 10.5); an anchored wall stops it every tick (−0.003). So the pair's
-    /// contact is solved on the first tick of a frame only. Always true under rapier.
-    pub remote_awake: bool,
 }
 
 impl rp::PhysicsHooks for OwnerHooks<'_> {
     fn filter_contact_pair(&self, c: &rp::PairFilterContext) -> Option<rp::SolverFlags> {
         use OwnRole::*;
+        if !self.5.collides(c.collider1, c.collider2) {
+            return None;
+        }
         if let Some(f) = self.3.filter(c, self.4) {
             return f;
         }
@@ -314,10 +308,8 @@ impl rp::PhysicsHooks for OwnerHooks<'_> {
         match (a, b) {
             // Each side meets the other's stand-in, never the body itself.
             (Some(Client), Some(Server)) | (Some(Server), Some(Client)) => None,
-            // (RENGE_SOLVER=studio: only on the tick the stand-in was written, see
-            // `MidSolve::remote_awake`.)
             (Some(Client), Some(GhostOfServer)) | (Some(GhostOfServer), Some(Client)) | (Some(Server), Some(GhostOfClient)) | (Some(GhostOfClient), Some(Server)) => {
-                self.2.remote_awake.then_some(rp::SolverFlags::COMPUTE_RIGID_IMPULSES)
+                Some(rp::SolverFlags::COMPUTE_RIGID_IMPULSES)
             }
             (Some(GhostOfClient | GhostOfServer), _) | (_, Some(GhostOfClient | GhostOfServer)) => None,
             _ => Some(rp::SolverFlags::COMPUTE_RIGID_IMPULSES),
@@ -328,10 +320,15 @@ impl rp::PhysicsHooks for OwnerHooks<'_> {
         self.3.filter_intersection(c, self.4)
     }
 
-    /// (character colliders only: ActiveHooks::MODIFY_SOLVER_CONTACTS) The
-    /// solver's position correction sees only the penetration beyond the
+    /// (character colliders and moving surfaces: ActiveHooks::MODIFY_SOLVER_CONTACTS)
+    /// A character's position correction sees only the penetration beyond the
     /// allowed band; inside it the contact just stops approach.
     fn modify_solver_contacts(&self, c: &mut rp::ContactModificationContext) {
+        self.5.contact(c);
+        let character = |h| c.colliders.get(h).is_some_and(|c| c.user_data & CHARACTER_FLAG != 0);
+        if !character(c.collider1) && !character(c.collider2) {
+            return;
+        }
         let material = match (c.colliders.get(c.collider1), c.colliders.get(c.collider2)) {
             (Some(a), Some(b)) => Some(contact_material(a, b)),
             _ => None,
@@ -385,7 +382,6 @@ pub struct ArticulatedHum {
     pub parts: Vec<Ref>,
     pub non_rigid_motors: Vec<Ref>,
     pub synth_joints: Vec<rp::ImpulseJointHandle>,
-    pub synth_studio_descs: Vec<(Ref, crate::solver::joints::instance::Desc)>,
     pub synth_no_collide: Vec<(u32, u32)>,
     pub ragdoll_synth: bool,
 }
@@ -406,26 +402,15 @@ pub struct Hums {
     pub fext: HashMap<rp::RigidBodyHandle, (Vec3, Vec3)>,
     /// See `MidSolve`.
     pub(super) mid: MidSolve,
-    /// RENGE_SOLVER=studio: loose floors under a character, with the world tick its
-    /// floor reaction last reached them (`humanoid_forces`: their slot-3 request is the
-    /// character's level meanwhile).
-    pub(super) floor_levels: HashMap<rp::RigidBodyHandle, u64>,
-    /// Movers the owning client made on its character (only the client
-    /// document has them; Place A's LinearVelocity / AlignOrientation), by client
-    /// instance, their part mapped to the server's.
-    pub(super) foreign: HashMap<Ref, Mover>,
-    /// Client-created constraints solved as rows by the Studio solver, in document order.
+    /// Constraints the owning client made on its character (only its document has them), in document order.
     pub(super) foreign_descs: Vec<(Ref, crate::solver::joints::instance::Desc)>,
-    /// The force-based movers' client-only attachments: (server part, CFrame in it).
-    pub(super) foreign_att: HashMap<Ref, (Ref, Xform)>,
     /// Movers of client-owned assemblies whose values came from the client document
-    /// (`set_owned_movers`): under RENGE_SOLVER=studio they push through
-    /// `apply_movers` (the solver's force item is built from the server's copy).
+    /// (`set_owned_movers`).
     pub(super) owned_movers: HashSet<Ref>,
     /// The assemblies the last `add_owned_movers` found its client simulates
     /// (`owned_joint_edits` reposes their parts from the client's joints).
     pub(super) owned_asms: Vec<u32>,
-    /// RENGE_SOLVER=studio: those movers' connector descriptions read from the client
+    /// Those movers' connector descriptions read from the client
     /// document (the owner's DataModel drives the connector, T13 / movement-nova), and
     /// the client part → server part map `studio_desc` resolves their attachments with.
     pub(super) owned_descs: HashMap<Ref, crate::solver::joints::instance::Desc>,
@@ -434,15 +419,6 @@ pub struct Hums {
     /// and the stand-ins by the body they copy.
     pub(super) roles: HashMap<rp::ColliderHandle, OwnRole>,
     pub(super) ghosts: HashMap<rp::RigidBodyHandle, Ghost>,
-    /// The coming world tick is the first of a frame (physics.rs `step`): the
-    /// network interpolator's once-per-frame write (STEP §7) is due.
-    pub(super) frame_start: bool,
-    /// RENGE_SOLVER=studio: each copied body's frame-start states (world tick, pose,
-    /// v, ω), oldest first; a stand-in is written from the one `repl_delay` old.
-    pub(super) history: HashMap<rp::RigidBodyHandle, std::collections::VecDeque<(u64, rp::Pose, Vec3, Vec3)>>,
-    /// RENGE_SOLVER=studio, `RENGE_REPL=interp` (default): the receiving side's
-    /// interpolation buffer of each copied body (`Repl`).
-    pub(super) repl: HashMap<rp::RigidBodyHandle, Repl>,
     /// `humanoid_touching`'s answer for each (character part, other)
     /// collider pair it asked about on its last call, with what the answer
     /// was worked out from: asked again with every input the same, it is
@@ -477,11 +453,8 @@ impl Hums {
         self.of_part.clear();
         self.fext.clear();
         self.mid = MidSolve::default();
-        self.floor_levels.clear();
         self.roles.clear();
         self.ghosts.clear();
-        self.history.clear();
-        self.repl.clear();
     }
 }
 
@@ -520,8 +493,6 @@ pub(super) struct Repl {
     /// The pose / v / ω written last (buffer.., held while the target does not move).
     out: Option<(rp::Pose, Vec3, Vec3)>,
     frames: u64,
-    /// (index, alpha, gap) of the last interpolation (RENGE_REPL_DEBUG).
-    dbg: (usize, f32, f32),
 }
 
 impl Default for Repl {
@@ -536,38 +507,8 @@ impl Default for Repl {
             prev_target: 0.0,
             out: None,
             frames: 0,
-            dbg: (0, 0.0, 0.0),
         }
     }
-}
-
-/// `RENGE_REPL`: `interp` (default: `Repl`), anything else: CHAR-4's fixed delay
-/// (`RENGE_REPL_DELAY`, default 0 = the owner's frame-start state every frame).
-pub(super) fn repl_mode() -> &'static str {
-    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    M.get_or_init(|| std::env::var("RENGE_REPL").unwrap_or_else(|_| "interp".into()))
-}
-
-/// The network in front of the interpolator: (send period, transit) in seconds, for the
-/// server's copy of a client-owned body (`to_server`) or the client's copy of a
-/// server-owned one. **Fitted** (the binary does not fix the network) to the T11 rows of
-/// the full contact place (CHAR-NOTES round CHAR-5 §1): a sample every frame, no transit
-/// either way, passes all six; any transit (0.0167 s one way or the other, 0.05, 0.21) fails
-/// T11_push's root speed. Lab B's server copy trails its owner by 0.38 → 0.30 s, which the
-/// read structure reproduces only with a 0.21 s transit (`0.0333,0.2083,0`, 1 of 6 rows):
-/// the two recordings are not reconciled. `RENGE_REPL_NET=period,to_server,to_client`.
-fn repl_net(to_server: bool) -> (f64, f64) {
-    static N: std::sync::OnceLock<(f64, f64, f64)> = std::sync::OnceLock::new();
-    let n = *N.get_or_init(|| {
-        std::env::var("RENGE_REPL_NET")
-            .ok()
-            .and_then(|v| {
-                let mut it = v.split(',').map(|x| x.trim().parse::<f64>().ok());
-                Some((it.next()??, it.next()??, it.next()??))
-            })
-            .unwrap_or((1.0 / 60.0, 0.0, 0.0))
-    });
-    (n.0, if to_server { n.1 } else { n.2 })
 }
 
 impl Repl {
@@ -611,12 +552,8 @@ impl Repl {
     }
 
     /// One frame: send the owner's state, take what arrived, write the copy's state.
-    /// `owner` is the owner's frame-start state, `shown` the copy's current one.
-    fn frame(&mut self, now: f64, to_server: bool, owner: (rp::Pose, Vec3, Vec3), shown: (rp::Pose, Vec3, Vec3)) -> Option<(rp::Pose, Vec3, Vec3)> {
-        self.frame_net(now, repl_net(to_server), owner, shown)
-    }
-
-    /// `frame` with the network given: (send period, transit) in seconds.
+    /// `owner` is the owner's frame-start state, `shown` the copy's current one,
+    /// `net` the network: (send period, transit) in seconds.
     fn frame_net(&mut self, now: f64, net: (f64, f64), owner: (rp::Pose, Vec3, Vec3), shown: (rp::Pose, Vec3, Vec3)) -> Option<(rp::Pose, Vec3, Vec3)> {
         let (period, transit) = net;
         let every = ((period * 60.0).round() as u64).max(1);
@@ -688,7 +625,6 @@ impl Repl {
                 self.buf[i] = n;
             }
             let a = if g > 1e-6 { ((t - p.t) / g as f64) as f32 } else { 1.0 };
-            self.dbg = (i, a, g);
             let (a2, a3) = (a * a, a * a * a);
             let h00 = 2.0 * a3 - 3.0 * a2 + 1.0;
             let h01 = 3.0 * a2 - 2.0 * a3;
@@ -729,9 +665,7 @@ impl Repl {
 /// freezes for ~0.2 s and then trails the server by 0.18–0.20 s in all three recordings.
 /// **Fitted** (the binary does not fix the network): `RENGE_REPL_NET_HANDOVER=period,transit`,
 /// default 1/15 s and 0.03 s, fitted to the three recordings' Head / LowerTorso / LeftUpperArm
-/// heights (`target/death/fitdead.py`: 0.10 stud rms; CHAR-5's `RENGE_REPL_NET` stream,
-/// a sample every frame and no transit, gives 0.61 here). The two fits are of the same
-/// server → client stream and are not reconciled.
+/// heights (0.10 stud rms; a sample every frame and no transit gives 0.61).
 #[derive(Default)]
 pub struct Handover {
     repl: Repl,
@@ -758,23 +692,6 @@ impl Handover {
         let sh = (pose(&shown), owner.1, owner.2);
         self.repl.frame_net(now, handover_net(), o, sh).map(|(p, _, _)| xform(&p))
     }
-}
-
-/// CHAR-4's replication delay (`RENGE_REPL` other than `interp`): the stand-in is the owner's
-/// frame-start state `RENGE_REPL_DELAY=server,client` seconds old (default 0 0). Superseded
-/// by `Repl` (the buffer as read, STEP §7b); kept for comparison.
-fn repl_delay(role: OwnRole) -> f32 {
-    static D: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
-    let d = *D.get_or_init(|| {
-        std::env::var("RENGE_REPL_DELAY")
-            .ok()
-            .and_then(|v| {
-                let mut it = v.split(',').map(|x| x.trim().parse::<f32>().ok());
-                Some((it.next()??, it.next()??))
-            })
-            .unwrap_or((0.0, 0.0))
-    });
-    if role == OwnRole::GhostOfClient { d.0 } else { d.1 }
 }
 
 /// Client-owned character overrides: client-side `CustomPhysicalProperties`
@@ -855,16 +772,11 @@ impl Physics {
                 .mass_properties(rp::MassProperties::default())
                 .friction(props.friction)
                 .restitution(props.elasticity)
-                // (rapier only: the slop / MidSolve emulation; the Studio solver reads
-                // the manifolds' points itself)
-                .active_hooks(if self.studio.is_some() { rp::ActiveHooks::empty() } else { rp::ActiveHooks::MODIFY_SOLVER_CONTACTS })
-                .user_data(weights_data(props.friction_weight, props.elasticity_weight))
+                .active_hooks(CHARACTER_HOOKS)
+                .user_data(CHARACTER_FLAG | weights_data(props.friction_weight, props.elasticity_weight))
                 .collision_groups(groups);
             let local = inv * pose(xf);
             let c = self.world.insert_collider(b.position(local * offset), Some(body));
-            if let Some(sv) = self.studio.as_mut() {
-                sv.note_character_collider(c);
-            }
             self.register_collider(c, *r);
             self.hums.of_part.insert(*r, model);
             let size = sig.size.max(Vec3::splat(0.05));
@@ -890,13 +802,10 @@ impl Physics {
                     .friction(props.friction)
                     .restitution(props.elasticity)
                     .sensor(!collide)
-                    .active_hooks(if self.studio.is_some() { rp::ActiveHooks::empty() } else { rp::ActiveHooks::MODIFY_SOLVER_CONTACTS })
-                    .user_data(weights_data(props.friction_weight, props.elasticity_weight))
+                    .active_hooks(CHARACTER_HOOKS)
+                    .user_data(CHARACTER_FLAG | weights_data(props.friction_weight, props.elasticity_weight))
                     .collision_groups(self.part_groups(ov.doc, cr));
                 let c = self.world.insert_collider(b.position(pose(&local_xf) * offset), Some(body));
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.note_character_collider(c);
-                }
                 self.register_collider(c, cr);
                 self.hums.of_part.insert(cr, model);
                 let size = sig.size.max(Vec3::splat(0.05));
@@ -922,12 +831,6 @@ impl Physics {
             }
         }
         self.hums.by_model.insert(model, HumBody { body, root, parts: list, ctl: None, seat: None, seat_local: rp::Pose::IDENTITY, anchored: false, remote_owned: false, shown: None, lvl: 1, debounce: 0, rose: false, hold: None, span: 1, ref_v: None, hits: Vec::new(), lambda: HashMap::default(), sig: sig_hash, seen: None, solve0: None, arb: [0, 0], gravity_override: None });
-    }
-
-    /// What a character's body depends on besides its pose: each part's
-    /// size, shape, mesh (and whether it has loaded), mass and Massless.
-    fn humanoid_sig(doc: &Document, root: Ref, parts: &[(Ref, Xform)]) -> u64 {
-        Self::humanoid_sig_with(doc, root, parts, None)
     }
 
     fn humanoid_sig_with(
@@ -1194,8 +1097,6 @@ impl Physics {
             .map(|(b, _)| *b)
             .collect();
         for b in gone {
-            self.hums.history.remove(&b);
-            self.hums.repl.remove(&b);
             if let Some(g) = self.hums.ghosts.remove(&b) {
                 for (_, gc) in &g.colliders {
                     self.by_collider.remove(gc);
@@ -1229,9 +1130,6 @@ impl Physics {
                     .density(0.0)
                     .active_hooks(rp::ActiveHooks::FILTER_CONTACT_PAIRS);
                 let gc = self.world.insert_collider(copy, Some(ghost));
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.note_character_collider(gc);
-                }
                 // Touching the stand-in is touching the part (Touched).
                 if let Some(part) = self.by_collider.get(&ch).copied() {
                     self.register_collider(gc, part);
@@ -1240,7 +1138,6 @@ impl Physics {
             }
             self.hums.ghosts.insert(*b, Ghost { body: ghost, colliders, role: *role });
         }
-        self.hums.frame_start = true;
         // Every collider's side.
         self.hums.roles.clear();
         for (b, g) in &self.hums.ghosts {
@@ -1284,94 +1181,15 @@ impl Physics {
         }
         let mut list = list;
         list.sort_unstable_by_key(|(b, _)| b.into_raw_parts());
-        // RENGE_SOLVER=studio: the other side's copy takes the owner's pose and velocity
-        // once a frame, when the network interpolator writes it (Studio →
-        // world dispatch, after a frame's ticks, STEP §7); between, a copy is a
-        // non-sim record that keeps its pose (§7a step 5) and is touched only on the tick
-        // after the write (`MidSolve::remote_awake`). Under rapier the stand-ins follow
-        // every tick.
-        let frame = std::mem::take(&mut self.hums.frame_start);
-        let studio = self.studio.is_some();
-        self.hums.mid.remote_awake = frame || !studio;
         for (orig, ghost) in list {
-            if studio && !frame {
-                self.ghost_shapes(orig);
-                continue;
-            }
-            let Some(mut p) = self.world.bodies.get(orig).map(|b| *b.position()) else { continue };
-            // The state the other side has now: the owner's frame-start state
-            // `repl_delay` ago (studio path; the newest one at least that old, else
-            // the oldest kept).
-            let mut delayed = None;
-            if studio && repl_mode() == "interp" {
-                let dt = self.world.integration_parameters.dt.max(1e-6) as f64;
-                let now = self.steps as f64 * dt;
-                let (v, w) = self.world.bodies.get(orig).map(|b| (gv(b.velocity_at_point(p.translation)), gv(b.angvel()))).unwrap_or_default();
-                let shown = self
-                    .world
-                    .bodies
-                    .get(ghost)
-                    .map(|g| (*g.position(), gv(g.linvel()), gv(g.angvel())))
-                    .unwrap_or((p, v, w));
-                let to_server = self.hums.ghosts.get(&orig).map(|g| g.role) == Some(OwnRole::GhostOfClient);
-                let r = self.hums.repl.entry(orig).or_default();
-                let res = r.frame(now, to_server, (p, v, w), shown);
-                if std::env::var_os("RENGE_REPL_DEBUG").is_some() {
-                    eprintln!(
-                        "REPL t={now:.4} owner z={:.3} vz={:.2} copy {:?} n={} iv={:.4} off={:.4} tgt={:.4} dbg {:?} n {}",
-                        p.translation.z,
-                        v.z,
-                        res.map(|(q, v, _)| (q.translation.z, v.z)),
-                        r.buf.len(),
-                        r.interval,
-                        r.offset,
-                        r.prev_target,
-                        r.dbg,
-                        r.buf.len()
-                    );
-                }
-                match res {
-                    Some((q, v, w)) => {
-                        p = q;
-                        delayed = Some((v, w));
-                    }
-                    None => {
-                        p = shown.0;
-                        delayed = Some((shown.1, shown.2));
-                    }
-                }
-            } else if studio {
-                let role = self.hums.ghosts.get(&orig).map(|g| g.role).unwrap_or(OwnRole::GhostOfServer);
-                let dt = self.world.integration_parameters.dt.max(1e-6);
-                let lag = (repl_delay(role) / dt).round() as u64;
-                let now = self.steps;
-                let (v, w) = self.world.bodies.get(orig).map(|b| (gv(b.velocity_at_point(p.translation)), gv(b.angvel()))).unwrap_or_default();
-                let hist = self.hums.history.entry(orig).or_default();
-                hist.push_back((now, p, v, w));
-                while hist.len() > 1 && now.saturating_sub(hist[1].0) >= lag {
-                    hist.pop_front();
-                }
-                let e = hist[0];
-                p = e.1;
-                delayed = Some((e.2, e.3));
-            }
+            let Some(p) = self.world.bodies.get(orig).map(|b| *b.position()) else { continue };
             // Put there, not moved there: a stand-in has no velocity of its
             // own to hand over (the other side only knows where the body is;
             // moved kinematically it rammed the server's character away at
             // the player's walking speed).
-            // RENGE_SOLVER=studio: the other side's copy of an assembly is a
-            // non-simulated body of the batch at the velocity its PV holds (STEP §7a
-            // step 5: v = obj, ω = obj, infinite mass), the owner's velocity
-            // as replicated; its contact rows move at it (T11's creep). Under rapier
-            // the stand-in keeps no velocity (see above).
-            let vel = delayed;
             if let Some(g) = self.world.bodies.get_mut(ghost) {
                 if *g.position() != p {
                     g.set_position(p, true);
-                }
-                if let Some((v, w)) = vel {
-                    g.set_linvel(rv(v), true);
-                    g.set_angvel(rv(w), true);
                 }
             }
             self.ghost_shapes(orig);
@@ -1442,9 +1260,6 @@ impl Physics {
             let Some(col) = self.world.colliders.get_mut(c) else { continue };
             if col.collision_groups() != g {
                 col.set_collision_groups(g);
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.support_changed(c);
-                }
             }
         }
     }
@@ -1564,9 +1379,8 @@ impl Physics {
             }
 
             // Synthesize spherical joints for non-rigid Motor6Ds so standard rigs
-            // ragdoll smoothly under both Rapier and StudioSolver.
+            // ragdoll smoothly.
             let mut synth_joints = Vec::new();
-            let mut synth_studio_descs = Vec::new();
             let mut synth_no_collide = Vec::new();
             for &jr in &non_rigid_motors {
                 let Some((p0, p1)) = joint_parts(doc, jr) else { continue };
@@ -1590,36 +1404,6 @@ impl Physics {
                     .contacts_enabled(false)
                     .build();
                 synth_joints.push(self.world.impulse_joints.insert(b0, b1, gj, true));
-
-                let x0 = xform(&f0);
-                let x1 = xform(&f1);
-                let m0 = self.world.bodies.get(b0).map(|b| b.mass()).unwrap_or(1.0);
-                let m1 = self.world.bodies.get(b1).map(|b| b.mass()).unwrap_or(1.0);
-                let desc = crate::solver::joints::instance::Desc {
-                    class: crate::solver::joints::instance::Class::BallSocket {
-                        max_friction: 0.5,
-                        restitution: 0.0,
-                        twist_lower: -45.0,
-                        twist_upper: 45.0,
-                        upper: 75.0,
-                        limits: true,
-                        twist_limits: true,
-                    },
-                    a: crate::solver::joints::instance::End {
-                        body: Some(b0),
-                        pos: x0.pos,
-                        rot: x0.rot,
-                        mass: m0,
-                    },
-                    b: crate::solver::joints::instance::End {
-                        body: Some(b1),
-                        pos: x1.pos,
-                        rot: x1.rot,
-                        mass: m1,
-                    },
-                    in_world: false,
-                };
-                synth_studio_descs.push((jr, desc));
                 if let (Some(pb0), Some(pb1)) = (self.parts.get(&p0), self.parts.get(&p1)) {
                     let (i0, i1) = (pb0.collider.into_raw_parts().0, pb1.collider.into_raw_parts().0);
                     synth_no_collide.push(if i0 <= i1 { (i0, i1) } else { (i1, i0) });
@@ -1632,7 +1416,6 @@ impl Physics {
                     parts,
                     non_rigid_motors,
                     synth_joints,
-                    synth_studio_descs,
                     synth_no_collide,
                     ragdoll_synth,
                 },
@@ -1781,26 +1564,6 @@ impl Physics {
         None
     }
 
-    /// `humanoid_root` as it is drawn and published: between two solves of
-    /// the assembly's level, the pose that far along its last solve (Classic's
-    /// interpolateAfterPhysics; solver `shown_pose`). The body steps on from
-    /// `humanoid_root`.
-    pub fn humanoid_root_shown(&self, model: Ref) -> Option<(Xform, Vec3, Vec3)> {
-        let (xf, v, w) = self.humanoid_root(model)?;
-        let Some(hb) = self.hums.by_model.get(&model) else {
-            return Some((xf, v, w));
-        };
-        if hb.remote_owned {
-            return Some((xf, v, w));
-        }
-        let body = hb.body;
-        let rot = glam::Quat::from_mat3(&xf.rot).normalize();
-        match self.studio.as_ref().and_then(|sv| sv.shown_pose(body, xf.pos, rot)) {
-            Some((pos, rot)) => Some((Xform { pos, rot: glam::Mat3::from_quat(rot) }, v, w)),
-            None => Some((xf, v, w)),
-        }
-    }
-
     /// After a world tick: the contact points that pushed on each character
     /// and may bounce. Studio's live solver (the primal one: its contact rows
     /// are Studio) gives a row its restitution term only
@@ -1873,7 +1636,9 @@ impl Physics {
     /// character); this tick's move follows the new velocity.
     fn humanoid_restitution(&mut self) {
         let h = 1.0 / mech::PHYSICS_HZ;
-        let models: Vec<Ref> = self.hums.by_model.keys().copied().collect();
+        let mut models: Vec<Ref> = self.hums.by_model.keys().copied().collect();
+        // (two characters on one part push it in the same order on every computer)
+        models.sort_unstable_by_key(|m| rbx_dom_weak::ref_order(*m));
         for model in models {
             let Some(hb) = self.hums.by_model.get_mut(&model) else { continue };
             if hb.hold.is_some() {
@@ -2037,22 +1802,6 @@ impl Physics {
     /// After a world step: a character whose assembly has just finished a
     /// solve (every tick at level 1, every 2nd at level 2) shows that state.
     pub(super) fn humanoid_solved(&mut self) {
-        if self.studio.is_some() {
-            // RENGE_SOLVER=studio: the solver itself does what the rest of this
-            // function emulates on rapier (restitution rows, the 0.05 slop / 0.7
-            // depenetration, the level-2 2h solve with the assembly out of the solver
-            // in between, the arbiter's slots 0 / 6): Studio observations.
-            // A body between its solves is not moved, so what scripts read is the body.
-            let all: Vec<Ref> = self.hums.by_model.keys().copied().collect();
-            for m in all {
-                let now = self.humanoid_root_now(m);
-                if let Some(h) = self.hums.by_model.get_mut(&m) {
-                    h.rose = false;
-                    h.shown = now;
-                }
-            }
-            return;
-        }
         // (`MidSolve`: the tick between two level-2 solves changed nothing)
         for hb in self.hums.by_model.values() {
             if let (Some((p, v, w)), Some(b)) = (hb.hold, self.world.bodies.get_mut(hb.body)) {
@@ -2120,7 +1869,9 @@ impl Physics {
     /// each time) is not ported: no request.
     fn body_arbiter(&mut self) {
         let h = 1.0 / mech::PHYSICS_HZ;
-        let models: Vec<Ref> = self.hums.by_model.keys().copied().collect();
+        let mut models: Vec<Ref> = self.hums.by_model.keys().copied().collect();
+        // (two characters on one part push it in the same order on every computer)
+        models.sort_unstable_by_key(|m| rbx_dom_weak::ref_order(*m));
         for model in models {
             let Some(hb) = self.hums.by_model.get(&model) else { continue };
             if hb.span == 0 || hb.seat.is_some() {
@@ -2255,7 +2006,6 @@ impl Physics {
                         b.set_angvel(rv(w), true);
                     }
                 }
-                self.reset_motion_history(body);
             }
         }
     }
@@ -2390,13 +2140,13 @@ impl Physics {
     }
 
     /// The owning client's movers on its character (read each frame from
-    /// the client document): both client-only movers (`foreign` / `foreign_descs`)
+    /// the client document): both client-only movers (`foreign_descs`)
     /// and replicated movers whose properties a LocalScript mutates locally
     /// (`owned_movers` / `owned_descs`, matching Studio where the owning client
     /// simulates its character from its own DataModel).
     ///
     /// Called immediately after `set_owned_movers`, which clears the per-frame
-    /// `owned_*` and `foreign*` collections before populating vehicle/assembly movers.
+    /// `owned_*` and `foreign_descs` collections before populating vehicle/assembly movers.
     pub fn set_client_movers(&mut self, cd: &Document, c2s: &renge_core::RefMap, client_model: Ref) {
         let Some(cws) = cd.workspace() else { return };
         if !cd.exists(client_model) {
@@ -2405,7 +2155,7 @@ impl Physics {
         let all_movers: Vec<Ref> = cd
             .dom
             .descendants_of(client_model)
-            .filter(|i| is_mover_class(&i.class) || (self.studio.is_some() && i.class == "LineForce"))
+            .filter(|i| is_mover_class(&i.class) || i.class == "LineForce")
             .map(|i| i.referent())
             .collect();
         for r in all_movers {
@@ -2413,7 +2163,7 @@ impl Physics {
             // whose Force/Enabled a LocalScript updates each frame).
             if let Some(&sr) = c2s.get(&r) {
                 self.hums.owned_movers.insert(sr);
-                if self.studio.is_some() {
+                {
                     self.hums.desc_remap.clear();
                     let parts = ["Attachment0", "Attachment1"]
                         .iter()
@@ -2434,28 +2184,10 @@ impl Physics {
                         self.hums.owned_descs.remove(&sr);
                     }
                     self.hums.desc_remap.clear();
-                } else if let Some(mut m) = read_mover(cd, cws, r) {
-                    if let Some(sp) = c2s.get(&m.part).copied() {
-                        m.part = sp;
-                        let mut ok = true;
-                        for a in [&mut m.att0, &mut m.att1] {
-                            if let Some(ar) = *a {
-                                match c2s.get(&ar) {
-                                    Some(s) => *a = Some(*s),
-                                    None => ok = false,
-                                }
-                            }
-                        }
-                        if ok {
-                            self.movers.insert(sr, m);
-                        }
-                    }
-                } else {
-                    self.movers.remove(&sr);
                 }
                 continue;
             }
-            if self.studio.is_some() && cd.class_of(r).as_deref() == Some("LineForce") {
+            if cd.class_of(r).as_deref() == Some("LineForce") {
                 if !bool_prop(cd, r, "Enabled", true) {
                     continue;
                 }
@@ -2470,61 +2202,22 @@ impl Physics {
                 }
                 continue;
             }
-            let Some(mut m) = read_mover(cd, cws, r) else { continue };
+            let Some(m) = read_mover(cd, cws, r) else { continue };
             let Some(sp) = c2s.get(&m.part).copied() else { continue };
-            // The fallback's velocity and orientation servos compute a wrench for
-            // one world tick. An adaptive body may integrate it over several
-            // ticks at once, so a rigid correction can overshoot and grow.
-            // Use the same solver rows as for server-created constraints.
-            if self.studio.is_some()
-                && matches!(
-                    m.law,
-                    Law::LinearVelocity { .. }
-                        | Law::AlignOrientation { .. }
-                        | Law::AlignPosition { .. }
-                        | Law::BodyVelocity { .. }
-                        | Law::BodyGyro { .. }
-                        | Law::BodyPosition { .. }
-                        | Law::BodyAngularVelocity { .. }
-                        | Law::Force { .. }
-                )
-            {
-                self.hums.desc_remap.insert(m.part, sp);
-                let parts = [m.att0, m.att1].into_iter().flatten()
-                    .filter_map(|a| renge_core::body::attachment_part(cd, a));
-                self.hums.desc_remap.extend(parts.filter_map(|p| c2s.get(&p).map(|s| (p, *s))));
-                let desc = self.studio_desc(cd, cws, r);
-                self.hums.desc_remap.clear();
-                if let Some(desc) = desc {
-                    self.hums.foreign_descs.push((r, desc));
-                    continue;
-                }
+            self.hums.desc_remap.insert(m.part, sp);
+            let parts = [m.att0, m.att1].into_iter().flatten()
+                .filter_map(|a| renge_core::body::attachment_part(cd, a));
+            self.hums.desc_remap.extend(parts.filter_map(|p| c2s.get(&p).map(|s| (p, *s))));
+            let desc = self.studio_desc(cd, cws, r);
+            self.hums.desc_remap.clear();
+            if let Some(desc) = desc {
+                self.hums.foreign_descs.push((r, desc));
             }
-            m.part = sp;
-            for a in [&mut m.att0, &mut m.att1] {
-                let Some(ar) = *a else { continue };
-                if let Some(s) = c2s.get(&ar) {
-                    *a = Some(*s);
-                    continue;
-                }
-                let parent = cd.dom.get_by_ref(ar).map(|i| i.parent()).unwrap_or_else(Ref::none);
-                let Some(spart) = c2s.get(&parent).copied() else {
-                    *a = None;
-                    continue;
-                };
-                let local = match cd.prop(ar, "CFrame") {
-                    Some(Variant::CFrame(cf)) => Xform::from_cframe(&cf).orthonormalized(),
-                    _ => Xform { pos: Vec3::ZERO, rot: Mat3::IDENTITY },
-                };
-                self.hums.foreign_att.insert(ar, (spart, local));
-            }
-            self.hums.foreign.insert(r, m);
         }
     }
 
     /// Applies serialized character movers received from a remote/local guest
-    /// (`ClientMoverSpec`) onto `allowed_model`, reusing the same Rapier and
-    /// Studio solver paths as `set_client_movers`.
+    /// (`ClientMoverSpec`) onto `allowed_model`, reusing the same path as `set_client_movers`.
     pub fn apply_remote_client_movers(
         &mut self,
         server: &Document,
@@ -2652,9 +2345,7 @@ impl Physics {
     pub fn clear_client_movers(&mut self) {
         self.hums.owned_movers.clear();
         self.hums.owned_descs.clear();
-        self.hums.foreign.clear();
         self.hums.foreign_descs.clear();
-        self.hums.foreign_att.clear();
         self.hums.owned_asms.clear();
     }
 
@@ -2762,8 +2453,8 @@ impl Physics {
                 added.push(r);
             }
         }
-        // The solver's connector for each, from the client's values (studio_constraints).
-        if self.studio.is_some() {
+        // The solver's connector for each, from the client's values (read_constraints).
+        {
             for r in added {
                 let Some(cr) = s2c.get(&r).copied() else { continue };
                 self.hums.desc_remap.clear();
@@ -2791,22 +2482,20 @@ impl Physics {
         // (AngularVelocity, TargetAngle) moves the car for everyone as its
         // owner, though the server never hears the values (the owner steps
         // its mechanism from its own DataModel, as with the movers above).
-        if self.studio.is_some() {
-            for (r, cr, parts) in cons {
-                if !parts.iter().any(|(_, sp)| self.parts.get(sp).and_then(|p| p.asm).is_some_and(|a| asms.contains(&a)))
-                    || parts.iter().any(|(_, sp)| self.parts.get(sp).and_then(|p| p.asm).is_some_and(|a| !asms.contains(&a)))
-                {
-                    continue;
-                }
-                self.hums.desc_remap.clear();
-                self.hums.desc_remap.extend(parts);
-                if let Some(d) = self.studio_desc(cd, cws, cr) {
-                    self.hums.owned_movers.insert(r);
-                    self.hums.owned_descs.insert(r, d);
-                }
+        for (r, cr, parts) in cons {
+            if !parts.iter().any(|(_, sp)| self.parts.get(sp).and_then(|p| p.asm).is_some_and(|a| asms.contains(&a)))
+                || parts.iter().any(|(_, sp)| self.parts.get(sp).and_then(|p| p.asm).is_some_and(|a| !asms.contains(&a)))
+            {
+                continue;
             }
             self.hums.desc_remap.clear();
+            self.hums.desc_remap.extend(parts);
+            if let Some(d) = self.studio_desc(cd, cws, cr) {
+                self.hums.owned_movers.insert(r);
+                self.hums.owned_descs.insert(r, d);
+            }
         }
+        self.hums.desc_remap.clear();
         self.hums.owned_asms = asms.iter().copied().collect();
         // Movers created on the client (only in `cd`, not replicated from the
         // server) on any part of an assembly this player owns (e.g. a LocalScript
@@ -2829,7 +2518,7 @@ impl Physics {
                 .filter(|cr| !c2s.contains_key(cr))
                 .collect();
             for cr in local_movers {
-                if self.studio.is_some() {
+                {
                     self.hums.desc_remap.clear();
                     self.hums.desc_remap.insert(cp, sp);
                     for n in ["Attachment0", "Attachment1"] {
@@ -2847,28 +2536,6 @@ impl Physics {
                         self.hums.foreign_descs.push((cr, desc));
                     }
                     self.hums.desc_remap.clear();
-                } else {
-                    let Some(mut m) = read_mover(cd, cws, cr) else { continue };
-                    let Some(msp) = c2s.get(&m.part).copied() else { continue };
-                    m.part = msp;
-                    for a in [&mut m.att0, &mut m.att1] {
-                        let Some(ar) = *a else { continue };
-                        if let Some(s) = c2s.get(&ar) {
-                            *a = Some(*s);
-                            continue;
-                        }
-                        let parent = cd.dom.get_by_ref(ar).map(|i| i.parent()).unwrap_or_else(Ref::none);
-                        let Some(spart) = c2s.get(&parent).copied() else {
-                            *a = None;
-                            continue;
-                        };
-                        let local = match cd.prop(ar, "CFrame") {
-                            Some(Variant::CFrame(cf)) => Xform::from_cframe(&cf).orthonormalized(),
-                            _ => Xform { pos: Vec3::ZERO, rot: Mat3::IDENTITY },
-                        };
-                        self.hums.foreign_att.insert(ar, (spart, local));
-                    }
-                    self.hums.foreign.insert(cr, m);
                 }
             }
         }
@@ -3000,7 +2667,7 @@ impl Physics {
                             if !b.is_kinematic() {
                                 // Zeroed while still dynamic: rapier ignores set_linvel on a
                                 // position-based kinematic body and only its own step rewrites
-                                // it from the move, which RENGE_SOLVER=studio never runs —
+                                // it from the move —
                                 // the walk's velocity stayed through the seated phase and the
                                 // character left the seat with it (T12_seat103.5 / 104).
                                 b.set_linvel(rp::Vector::ZERO, true);
@@ -3010,19 +2677,6 @@ impl Physics {
                             b.set_next_kinematic_position(pose(&root_at));
                             b.set_linvel(rp::Vector::ZERO, true);
                             b.set_angvel(rp::Vector::ZERO, true);
-                        }
-                        // RENGE_SOLVER=studio: welded to an anchored seat the character is
-                        // part of the seat's anchored assembly, at seat · C0 · C1⁻¹. The
-                        // kinematic target alone never got there (the body stayed where Seated
-                        // began, 0.8 stud off the seat's centre on Seat_103, and left the seat
-                        // from there: SEATJUMP_103 landed with its outer floor rays on the
-                        // ground, 0.8 stud into the seat, T12_seat103.5 / 104).
-                        if self.studio.is_some() {
-                            if let Some(b) = self.world.bodies.get_mut(body) {
-                                if *b.position() != pose(&root_at) {
-                                    b.set_position(pose(&root_at), true);
-                                }
-                            }
                         }
                         if let Some(h) = self.hums.by_model.get_mut(&model) {
                             h.seat = Some((part, None));
@@ -3216,18 +2870,17 @@ impl Physics {
     /// Whether the Humanoid's sensor list (count) is non-empty: Studio
     /// asks level 1 while it is, Studio puts slot 3 = 1 on each listed part's body
     /// (STEP §3.7 [C3]/[C4]). Its writer is not found ([C4]: not the ladder sensor
-    /// Studio, not Studio). On the studio path it is taken as
+    /// Studio, not Studio). It is taken as
     /// empty: Studio's T10 pushes run at the pair's level-2 values (14.26 / 9.93 = the
     /// port's 14.263 / 9.877 with the list empty; with "touching something that moves"
     /// the character asks 1 and the pair runs at 14.81 / 11.91) — fitted to that
     /// recording (CHAR-NOTES round CHAR-4). `RENGE_HUM_LIST=moving` restores the
-    /// stand-in there; the rapier path keeps it (`=ladder` empties it there too).
+    /// stand-in.
     pub fn humanoid_touching_moving(&self, model: Ref) -> bool {
         static EMPTY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         if *EMPTY.get_or_init(|| match std::env::var("RENGE_HUM_LIST").as_deref() {
-            Ok("ladder") => true,
             Ok("moving") => false,
-            _ => crate::solver::kind() != crate::solver::SolverKind::Rapier,
+            _ => true,
         }) {
             return false;
         }
@@ -3450,119 +3103,11 @@ impl Physics {
         self.hums.mid.colliders.clear();
         let mut models = std::mem::take(&mut self.hums.force_models);
         models.extend(self.hums.by_model.iter().filter_map(|(&model, hb)| (!hb.remote_owned && hb.ctl.is_some()).then_some(model)));
+        models.sort_unstable_by_key(|m| rbx_dom_weak::ref_order(*m));
         for &model in &models {
             let Some(hb) = self.hums.by_model.get_mut(&model) else { continue };
             let handle = hb.body;
             if self.controller_bodies.contains(&handle) {
-                continue;
-            }
-            let mut level = None;
-            if let Some(sv) = self.studio.as_mut() {
-                // RENGE_SOLVER=studio (Studio observations): the Humanoid's level
-                // is its slot-3 request (Studio(body, req, 3), STEP
-                // §3.7); the solver's arbiter combines it with the body's own slots 0,
-                // 4, 6 and applies debounce and the rise rule. The forces are external
-                // forces on the root body's accumulator ( /) added only on
-                // the body's own solve tick (Studio, JOINT §3) and
-                // integrated over that solve's dt = L·h (STEP §4.1a): one force function
-                // call per own solve with k = L substeps of h (Studio; FInt
-                // SimAdaptiveHumanoidPDControllerSubstepMultiplier live 1).
-                // RENGE_SOLVER_LAB_SLOT3=L (harness, run_renge_play.py): Studio's tick
-                // labs step the world with workspace:StepPhysics from Edit, where the
-                // Humanoid's frame step does not refresh its slot-3 request: the recordings
-                // walk at level 2 throughout, also pressed against a moving block where the
-                // Play-mode arbiter (touching something that moves) asks for 1. L holds it.
-                static LAB: std::sync::OnceLock<Option<u8>> = std::sync::OnceLock::new();
-                let lab = *LAB.get_or_init(|| std::env::var("RENGE_SOLVER_LAB_SLOT3").ok().and_then(|v| v.parse().ok()));
-                let req = match (lab, hb.ctl.as_ref()) {
-                    (_, None) => 0,
-                    (Some(l), Some(_)) => l,
-                    (None, Some(c)) => c.level.max(1),
-                };
-                sv.set_level_request(handle, 3, req);
-                let (lvl, own) = sv.next_solve(handle);
-                hb.lvl = lvl;
-                hb.span = if own { lvl } else { 0 };
-                if !own {
-                    continue;
-                }
-                level = Some(lvl);
-            }
-            if let Some(lvl) = level {
-                let (f_buoy, t_buoy) = self.humanoid_buoyancy(model, h * lvl as f32);
-                if f_buoy != Vec3::ZERO || t_buoy != Vec3::ZERO {
-                    let e = self.hums.fext.entry(handle).or_default();
-                    e.0 += f_buoy;
-                    e.1 += t_buoy;
-                }
-                let Some(body) = self.humanoid_body_input(model, true) else { continue };
-                let Some(hb) = self.hums.by_model.get_mut(&model) else { continue };
-                let Some(ctl) = hb.ctl.as_mut() else { continue };
-                let step = ctl.step;
-                let f = ctl.hum.force(&body, &step, lvl as u32, h);
-                ctl.last = f;
-                if crate::physics::hum_debug() {
-                    eprintln!(
-                        "HUMSTEP {} st={:?} lvl={} pos={:.3},{:.3},{:.3} v={:.4},{:.4},{:.4} F={:.1},{:.1},{:.1} dv={:.4},{:.4},{:.4}",
-                        self.steps, ctl.hum.state, lvl, body.pos.x, body.pos.y, body.pos.z, body.v.x, body.v.y, body.v.z,
-                        f.force.x, f.force.y, f.force.z, f.dv.x, f.dv.y, f.dv.z
-                    );
-                }
-                let floor_part = ctl.floor_part;
-                let (g_scale, extra_grav_y) = match hb.gravity_override {
-                    Some(g) if self.gravity.abs() > 1e-6 => (g / self.gravity, 0.0),
-                    Some(g) => (0.0, -body.mass * g),
-                    None => (1.0, 0.0),
-                };
-                if let Some(b) = self.world.bodies.get_mut(handle) {
-                    if f.dv != Vec3::ZERO {
-                        let v = gv(b.linvel()) + f.dv;
-                        b.set_linvel(rv(v), true);
-                    }
-                    b.add_force(rv(f.force + f_buoy + Vec3::new(0.0, extra_grav_y, 0.0)), true);
-                    b.add_torque(rv(f.torque + t_buoy), true);
-                    if (b.gravity_scale() - g_scale).abs() > 1e-6 {
-                        b.set_gravity_scale(g_scale, true);
-                    }
-                    self.pushed.insert(handle);
-                }
-                // The reaction on a loose floor: the same accumulator
-                // rule on the floor's body, i.e. only on the floor's own solve tick.
-                if let (Some((force, at)), Some(fp)) = (f.floor, floor_part) {
-                    if let Some(fb) = self.body_of(fp).filter(|fb| *fb != handle) {
-                        if let Some(sv) = self.studio.as_mut() {
-                            sv.floor_touched(fb);
-                        }
-                        // The loose floor is solved at the character's level while the
-                        // character stands on it: its slot-3 request is the character's
-                        // (withdrawn when no character's floor reaction reaches it, below).
-                        // **Fitted** to probe T23 (a 25.2 swing on four ropes with the R15
-                        // character on it, Studio 0.747): with the swing at its own level 4
-                        // the reaction landed on one tick in four and the swing lost speed
-                        // (peaks 17.02 / 16.32 / 15.69 / 15.12 against Studio's 18.03 / 17.92
-                        // / 17.80 / 17.70, a 0.05 s longer half-period, the root sliding 0.37
-                        // on it against 0.25); with the character's level, 18.04 / 17.92 /
-                        // 17.81 / 17.71 and 0.255. The empty swing matches Studio either way.
-                        // Not read: which native call raises the floor's level.
-                        if !self.hums.by_model.values().any(|h| h.body == fb) {
-                            if let Some(sv) = self.studio.as_mut() {
-                                sv.set_level_request(fb, 3, lvl);
-                            }
-                            self.hums.floor_levels.insert(fb, self.steps);
-                        }
-                        let due = self.studio.as_ref().is_some_and(|sv| sv.next_solve(fb).1);
-                        if crate::physics::hum_debug() {
-                            let fl = self.studio.as_ref().map(|sv| sv.next_solve(fb));
-                            let fv = self.world.bodies.get(fb).map(|b| gv(b.linvel()));
-                            eprintln!("HUMFLOORSV {} lvl={} floor={:?} due={} F={:.1},{:.1},{:.1} at={:.2},{:.2},{:.2} floor_v={:?} step_v={:?}", self.steps, lvl, fl, due,
-                                force.x, force.y, force.z, at.x, at.y, at.z, fv, step.floor.map(|f| f.v));
-                        }
-                        if let Some(b) = self.world.bodies.get_mut(fb).filter(|b| b.is_dynamic() && due) {
-                            b.add_force_at_point(rv(force), rv(at), true);
-                            self.pushed.insert(fb);
-                        }
-                    }
-                }
                 continue;
             }
             // The level the frame's arbiter asked for takes effect at once
@@ -3682,16 +3227,7 @@ impl Physics {
                 }
             }
             for (model, handle) in idle {
-                let dt_step = if let Some(sv) = self.studio.as_ref() {
-                    let (lvl, own) = sv.next_solve(handle);
-                    if !own {
-                        continue;
-                    }
-                    h * lvl as f32
-                } else {
-                    h
-                };
-                let (f_buoy, t_buoy) = self.humanoid_buoyancy(model, dt_step);
+                let (f_buoy, t_buoy) = self.humanoid_buoyancy(model, h);
                 if f_buoy != Vec3::ZERO || t_buoy != Vec3::ZERO {
                     if let Some(b) = self.world.bodies.get_mut(handle) {
                         b.add_force(rv(f_buoy), true);
@@ -3703,19 +3239,6 @@ impl Physics {
         }
         models.clear();
         self.hums.force_models = models;
-        // A floor no character has stood on for a while (its level-1 solves span
-        // one tick, its level-2 two): its slot-3 request goes (`floor_levels`).
-        if !self.hums.floor_levels.is_empty() {
-            let now = self.steps;
-            let gone: Vec<rp::RigidBodyHandle> =
-                self.hums.floor_levels.iter().filter(|(_, t)| now.saturating_sub(**t) > FLOOR_LEVEL_KEEP).map(|(b, _)| *b).collect();
-            for b in gone {
-                self.hums.floor_levels.remove(&b);
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.set_level_request(b, 3, 0);
-                }
-            }
-        }
         self.hums.fext.clear();
     }
 

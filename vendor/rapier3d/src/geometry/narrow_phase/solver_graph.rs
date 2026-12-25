@@ -9,6 +9,7 @@ use crate::dynamics::solver::solver_contact_graph::{
     ContactRef, GENERIC_BUCKET, GraphPos, SolverContactGraph, bucket_id,
 };
 use crate::dynamics::{IslandManager, MultibodyJointSet, RigidBodySet};
+use crate::geometry::contact_pair::SOLVER_COLOR_OVERFLOW;
 use crate::geometry::{
     Collider, ColliderHandle, ColliderSet, ContactManifold, ContactManifoldData, ContactPair,
     InteractionGraph, PairEventStatus, SolverFlags,
@@ -319,6 +320,25 @@ impl NarrowPhase {
             self.solver_graph_dirty = dirty;
         }
 
+        // (renge) The overflow contacts are solved one after the other: in the pairs' order, not
+        // in the order they got here.
+        unsafe {
+            let place = |c: &ContactRef| {
+                let pair = &(*edges_ptr.add(c.edge as usize)).weight;
+                let m = &pair.solver_manifolds()[c.manifold as usize];
+                (pair.rigid().map(|r| r.solve_order), m.subshape1, m.subshape2, c.manifold)
+            };
+            let list = graph.overflow_mut();
+            if !list.is_sorted_by_key(place) {
+                list.sort_by_cached_key(place);
+                for (local, c) in list.iter().enumerate() {
+                    (&mut (*edges_ptr.add(c.edge as usize)).weight).solver_manifolds_mut()[c.manifold as usize]
+                        .data
+                        .graph_pos = GraphPos::new(bucket_id(SOLVER_COLOR_OVERFLOW), local as u32);
+                }
+            }
+        }
+
         // Reconcile the persistent force-event pair list. Maintained incrementally through every
         // membership transition (dirty list, inline sleep/removal drops, flagged user changes), so
         // it needs no epoch full rebuilds — only a deserialized/degenerate state triggers the scan.
@@ -523,7 +543,7 @@ impl NarrowPhase {
         multibody_joints: &MultibodyJointSet,
         mut f: impl FnMut(u32, Option<(u16, [u32; 2], u8)>),
     ) {
-        use crate::geometry::contact_pair::{SOLVER_COLOR_OVERFLOW, SOLVER_COLOR_UNCOLORED};
+        use crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED;
 
         let selectable = hint & PAIR_HINT_DYN_BIT != 0 && hint & PAIR_HINT_COUNT_MASK != 0;
         let pair: *const ContactPair = unsafe { &(*edges_ptr.add(edge as usize)).weight };
@@ -585,7 +605,7 @@ impl NarrowPhase {
         has_multibodies: bool,
         multibody_joints: &MultibodyJointSet,
     ) {
-        use crate::geometry::contact_pair::{SOLVER_COLOR_OVERFLOW, SOLVER_COLOR_UNCOLORED};
+        use crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED;
 
         // First gate of the solver selection. Honoring the hint (not the live
         // body/manifold state) keeps the graph exactly in step with the selection across
@@ -720,7 +740,7 @@ impl NarrowPhase {
         full_rebuild: bool,
         multibody_joints: &MultibodyJointSet,
     ) {
-        use crate::geometry::contact_pair::{SOLVER_COLOR_OVERFLOW, SOLVER_COLOR_UNCOLORED};
+        use crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED;
 
         let bqi = &self.body_qualify_info;
         let edges = &self.contact_graph.graph.edges;

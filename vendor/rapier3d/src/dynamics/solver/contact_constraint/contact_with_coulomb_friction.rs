@@ -417,7 +417,10 @@ impl ContactWithCoulombFrictionBuilder {
                 // NOTE: `info.restitution_seed` is deliberately NOT part of the substep
                 // rhs (the speculative slack would truncate the bounce there):
                 // `Self::apply_restitution` applies it once, after all substeps.
-                let rhs_wo_bias = dist.simd_max(SimdReal::zero()) * inv_dt;
+                // (renge) A surface moving into the other body carries it at its own speed (a
+                // lift under a box), not only by the push out of the overlap it makes.
+                let carried = info.tangent_vel.gdot(constraint.dir1).simd_min(SimdReal::zero());
+                let rhs_wo_bias = dist.simd_max(SimdReal::zero()) * inv_dt + carried;
                 // No slop deadzone on the position-correction bias;
                 // `allowed_linear_error` is geometric slop, not a solver deadzone. A deadzone
                 // lets every loaded interface settle to its deep edge, and the accumulated
@@ -481,7 +484,9 @@ impl ContactWithCoulombFrictionBuilder {
             let p2 = poses2.transform_point(info.local_p2);
             let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
             // See `update`: the restitution seed is applied by `apply_restitution`, not here.
-            normal_part.rhs = dist.simd_max(SimdReal::zero()) * inv_dt;
+            // (renge) See `update`.
+            let carried = info.tangent_vel.gdot(constraint.dir1).simd_min(SimdReal::zero());
+            normal_part.rhs = dist.simd_max(SimdReal::zero()) * inv_dt + carried;
             normal_part.cfm_factor = SimdReal::splat(1.0);
             tangent_part.rhs = tangent_part.rhs_wo_bias;
         }

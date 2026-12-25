@@ -2682,9 +2682,8 @@ impl Game {
                 live_ids
             }
         };
-        // renge's per-session physics options (solver, spin guard, client
-        // link): RENGE_* env, else the saved option, read once per Play.
-        let solver = renge_core::renge_settings::latch_for_play();
+        // renge's per-session physics options (client link): RENGE_* env, else the saved option, read once per Play.
+        renge_core::renge_settings::latch_for_play();
         // Studio Settings > Output > Clear Output On Start, for runs a person
         // drives (harness logs and --log keep everything).
         if clear_output {
@@ -2940,7 +2939,6 @@ impl Game {
         let mut physics = Physics::new(&mut self.doc);
         physics.set_terrain_focus(Some(self.play_here.unwrap_or(self.cam.pos)));
         renge_core::load_trace::mark("play: physics built");
-        self.info(format!("Physics solver: {}", solver.name()));
         // One collision-group table for the session: the server's scripts
         // set it, the client's queries and the physics read it. It starts
         // as the place's (a client's: as its server replicated them).
@@ -7114,8 +7112,8 @@ impl Game {
             s.physics.skip.retain(|x| !parts.contains(x));
             s.physics.dead_parts.extend(parts.iter().copied());
             // The server takes the loose parts over; the client shows its copy through
-            // the interpolation buffer from now on (studio path).
-            if s.physics.studio.is_some() && s.client.is_some() {
+            // the interpolation buffer from now on.
+            if s.client.is_some() {
                 for r in &parts {
                     s.handover.insert(*r, Default::default());
                     s.map.buffered.insert(*r);
@@ -7311,7 +7309,7 @@ impl Game {
             if !ragdoll_parts.is_empty() {
                 if let Some(s) = self.play.as_mut() {
                     s.physics.dead_parts.extend(ragdoll_parts.iter().copied());
-                    if s.physics.studio.is_some() && s.client.is_some() {
+                    if s.client.is_some() {
                         for r in &ragdoll_parts {
                             s.handover.insert(*r, Default::default());
                             s.map.buffered.insert(*r);
@@ -7369,7 +7367,7 @@ impl Game {
         self.npc_remove(model);
         if let Some(s) = self.play.as_mut() {
             s.physics.dead_parts.extend(parts.iter().copied());
-            if s.physics.studio.is_some() && s.client.is_some() {
+            if s.client.is_some() {
                 for r in &parts {
                     s.handover.insert(*r, Default::default());
                     s.map.buffered.insert(*r);
@@ -7399,6 +7397,25 @@ impl Game {
         for r in gone {
             s.handover.remove(&r);
             s.map.buffered.remove(&r);
+        }
+        // A part a script handed to this player (a ragdoll on the dead character) is the
+        // player's own again and shown as it is. Its late copy would also read as a client
+        // script's move (`follow_client_input`) and pull the body back every frame.
+        let mine: Vec<Ref> = match s.server.as_ref().and_then(|x| x.world.as_ref()) {
+            Some(w) if s.player.is_some() => {
+                let owners = &w.network_owners;
+                renge_engine::runtime::domains::world::part::with_graph(&self.doc, |g| {
+                    s.handover.keys().copied().filter(|&r| owners.owner(g.ownership_root(&self.doc, r)) == s.player).collect()
+                })
+            }
+            _ => Vec::new(),
+        };
+        for r in mine {
+            s.handover.remove(&r);
+            s.map.buffered.remove(&r);
+            if let (Some(&c), Some(x)) = (s.map.s2c.get(&r), renge_core::doc::xform_of(&self.doc, r)) {
+                writes.push((c, x));
+            }
         }
         for (r, h) in s.handover.iter_mut() {
             let (Some(c), Some(Variant::CFrame(cf))) = (s.map.s2c.get(r).copied(), self.doc.prop(*r, "CFrame")) else {
@@ -8615,7 +8632,7 @@ impl Game {
     /// the client half, which still runs there), and it shortens the next
     /// step's path to its physics batch by the server's scripts and
     /// replication (a test place on a low-end laptop: ~3.3 of ~11 ms). An unfinished
-    /// batch is left to the step, which can still hurry it.
+    /// batch is left to the step.
     pub(crate) fn play_worker_idle(&mut self) {
         self.play_worker_idle_inner(None);
     }
@@ -8812,23 +8829,7 @@ impl Game {
         if let Some(s) = self.play.as_mut() {
             if let Some(pending) = s.pending_frame.as_mut() {
                 if let Some(job) = pending.job.as_ref() {
-                    let mut result = job.try_join();
-                    // (Not under fixed simulation: a simulation frame's ticks are
-                    // its own, none owed to later.)
-                    if result.is_none() && s.fixed.is_none() && renge_physics::physics::hurry_enabled() && job.should_hurry() {
-                        // The world's batch is still running: it yields to this
-                        // frame (the Humanoids finish their ticks against the
-                        // environment held still; the environment's ticks are owed
-                        // and caught up between frames, physics.rs `PhysicsJob::hurry`).
-                        // Studio's client steps the local character apart from the
-                        // server's world, whose physics never holds up its frame.
-                        // (Not when hurrying would gain little: `should_hurry`.)
-                        job.hurry();
-                        let _wait = renge_core::bench::scope("physics_pose_wait");
-                        let _tail = renge_core::bench::scope("physics_hurry_tail");
-                        result = Some(pending.job.take().expect("pending physics job").join());
-                    }
-                    let result = result.or_else(|| {
+                    let result = job.try_join().or_else(|| {
                         // During movement, continue as soon as physics is
                         // ready. Threaded Play keeps drawing its last snapshot
                         // while this waits, except at the first input edge.
@@ -9055,9 +9056,9 @@ impl Game {
                 s.physics.set_velocity(r, v);
             }
             // The client's own loose parts near the character, in this world as
-            // stand-ins the character stands on and pushes (studio path,
-            // physics_client_link.rs). Disabled under Server Authority and multi-client.
-            if studio_path() && mode == RunMode::Play && !s.authority.server && s.client_count <= 1 {
+            // stand-ins the character stands on and pushes
+            // (physics_client_link.rs). Disabled under Server Authority and multi-client.
+            if mode == RunMode::Play && !s.authority.server && s.client_count <= 1 {
                 let _l = renge_core::bench::scope("p1b_client_link");
                 let remote_char = s
                     .character
@@ -9101,14 +9102,8 @@ impl Game {
         // Humanoid steps between PreAnimation and the Animator.
         {
             let _s = renge_core::bench::scope("p2a_lua_pre");
-            // (CameraRelative's turn: on the studio path after the client's
-            // RenderStepped, at the end of the last frame, `hum_face_camera`.)
-            if mode == RunMode::Play && !studio_path() {
-                for idx in 0..client_count {
-                    self.swap_client(idx);
-                    self.hum_face_camera();
-                }
-            }
+            // (CameraRelative's turn: after the client's RenderStepped, at the end
+            // of the last frame, `hum_face_camera`.)
             self.lua_pre_physics(mode, dt, 0);
         }
         // 2. Characters (one per alive client, all simulated in the shared world).
@@ -9128,8 +9123,7 @@ impl Game {
                     self.apply_peer_vehicle_input();
                     self.replicate_owner_props(true);
                     self.sync_client_animator_tracks(true);
-                    if studio_path()
-                        && self.play.as_ref().is_some_and(|s| {
+                    if self.play.as_ref().is_some_and(|s| {
                             s.client
                                 .as_ref()
                                 .and_then(|c| c.world.as_ref())
@@ -9313,7 +9307,6 @@ impl Game {
         let s = self.play.as_mut().expect("playing");
         let mut physics = s.physics.0.take().expect("physics is ready");
         s.last_sim_steps = Some(physics.steps);
-        physics.set_realtime(realtime);
         let queued = if realtime {
             let skip = physics.skip.clone();
             physics.start_frame(&mut self.doc, dt).map(|job| (job, skip))
@@ -10059,7 +10052,7 @@ impl Game {
                 }
             }
             let req = renge_core::bench::scope("p6c_requests");
-            if mode == RunMode::Play && studio_path() {
+            if mode == RunMode::Play {
                 self.hum_face_camera();
             }
             self.sync_client_animator_tracks(false);
@@ -10525,10 +10518,8 @@ impl Game {
                 }
                 rt.step_tasks(dt as f64);
                 rt.fire_event_now_then_dispatch(rs, "Heartbeat", vec![d_val()]);
-                if studio_path() {
-                    if let Some(mut w) = rt.world_mut() {
-                        hum_glue::scriptable_camera_focus(w.dm());
-                    }
+                if let Some(mut w) = rt.world_mut() {
+                    hum_glue::scriptable_camera_focus(w.dm());
                 }
             } else {
                 if let Some(mut w) = rt.world_mut() {
@@ -10817,7 +10808,7 @@ impl Game {
         let req = renge_core::bench::scope("p6c_requests");
         self.game_requests(Side::Client);
         self.read_client_input_state();
-        if mode == RunMode::Play && studio_path() {
+        if mode == RunMode::Play {
             self.hum_face_camera();
         }
         self.sync_client_animator_tracks(false);
@@ -10910,7 +10901,7 @@ impl Game {
                     }
                 }
             }
-            let linked = studio_path() && s.physics.link_active() && s.client_count <= 1;
+            let linked = s.physics.link_active() && s.client_count <= 1;
             if linked {
                 let kicks = s.physics.link_kicks();
                 let bodies = s.physics.link_bodies();
@@ -11427,13 +11418,6 @@ fn hum_shape(doc: &Document, model: Ref, root_lift: f32) -> renge_physics::physi
     }
     let r6 = doc.find_named(model, "Torso").is_some() && rig::type_by_parts(doc, model) == RigType::R6;
     renge_physics::physics::HumShape { hip, root_size: size, box_lo: lo, box_hi: hi, root_lift, mass, parts, r6 }
-}
-
-/// RENGE_SOLVER=studio (or studio-nextgen): the Play-side changes that came with the
-/// Studio solver port (client-owned assemblies' script velocities, shift lock's turn
-/// before the frame is drawn) apply; the default rapier path keeps its old behaviour.
-fn studio_path() -> bool {
-    renge_physics::solver::kind() != renge_physics::solver::SolverKind::Rapier
 }
 
 impl Game {
@@ -14095,6 +14079,68 @@ mod respawn_gui_tests {
     /// reset button): Classic queues Dead like any
     /// other state. It used to be ignored, so the character stood on and
     /// its server never heard of a death.
+    /// A ragdoll on a dead character, given to its player, falls freely: the root welded to
+    /// it isn't shown late, which pulled the whole body back every frame.
+    #[test]
+    fn a_ragdoll_given_to_its_dead_player_falls_freely() {
+        let mut game = Game::new(None);
+        let ws = game.doc.workspace().unwrap();
+        game.doc.dom.insert(
+            ws,
+            InstanceBuilder::new("Part")
+                .with_name("Floor")
+                .with_property("Size", Variant::Vector3(rbx_types::Vector3::new(200.0, 2.0, 200.0)))
+                .with_property("Anchored", Variant::Bool(true)),
+        );
+        game.start_play_joined();
+        let ctx = egui::Context::default();
+        let tick = |game: &mut Game, n: usize| {
+            for _ in 0..n {
+                game.play_tick(&ctx, 1.0 / 60.0, &mut (), true, false);
+            }
+        };
+        tick(&mut game, 30);
+        let built = game.run_luau(
+            Side::Server,
+            r#"
+                local player = game:GetService("Players"):GetPlayers()[1]
+                local model = player.Character
+                local root = model.HumanoidRootPart
+                model.Humanoid.BreakJointsOnDeath = false
+                model:PivotTo(CFrame.new(0, 150, 0))
+                model.Humanoid.Health = 0
+                for _, p in model:GetDescendants() do
+                    if p:IsA("BasePart") then p.Massless = true p.CanCollide = false end
+                end
+                local pelvis = Instance.new("Part")
+                pelvis.Name = "Pelvis"
+                pelvis.Size = Vector3.new(1.1, 0.7, 1)
+                pelvis.CFrame = root.CFrame * CFrame.new(0, -1, 0)
+                local weld = Instance.new("WeldConstraint")
+                weld.Part0, weld.Part1, weld.Parent = root, pelvis, pelvis
+                pelvis.Parent = model
+                pelvis:SetNetworkOwner(player)
+            "#,
+        );
+        assert_eq!(built, None);
+        tick(&mut game, 10);
+        let pelvis = |game: &Game| {
+            let r = game.doc.dom.descendants().find(|i| i.name == "Pelvis").unwrap().referent();
+            renge_core::doc::xform_of(&game.doc, r).unwrap().pos.y
+        };
+        let mut ys = vec![pelvis(&game)];
+        for _ in 0..30 {
+            tick(&mut game, 1);
+            ys.push(pelvis(&game));
+        }
+        // (½·g·t² over the half second, on top of the speed it had by then.)
+        let steps: Vec<f32> = ys.windows(2).map(|w| w[0] - w[1]).collect();
+        let g = 196.2 / 3600.0;
+        for w in steps.windows(2) {
+            assert!((w[1] - w[0] - g).abs() < 0.02, "it fell by {steps:?} from frame to frame");
+        }
+    }
+
     #[test]
     fn change_state_dead_kills_the_character() {
         let mut game = Game::new(None);

@@ -500,7 +500,6 @@ pub struct Winch {
     pub p_b: Vec3,
     pub cur_len: f32,    //  (written by the row build)
     pub act_len: f32,    //  ℓ: the row acts while L ≥ ℓ (Length; moved by the callback)
-    pub prev_len: f32,   //  ℓ of the previous callback
     pub target: f32,     //  WinchTarget
     pub max_speed: f32,  //  WinchSpeed
     pub max_force: f32,  //  WinchForce (clampF)
@@ -536,17 +535,6 @@ pub fn winch(rows: &mut [DualRow], cx: &Ctx, c: &mut Winch) {
     rows[0].rhs = [t + jv, 0.0];
     rows[0].lo = [0.0, 0.0];
     rows[0].hi = [h * c.max_force, 0.0];
-}
-
-/// The winch's per-step callback Studio(rope, dt) (JOINT I.7 [J2]): ℓ toward
-/// WinchTarget at most WinchSpeed. Runs on the rope's solve ticks with dt = h (lab J3:
-/// ℓ drops 5/240 per solve at level 1 and at level 4 alike).
-pub fn winch_step(c: &mut Winch, dt: f32) {
-    let l = c.act_len;
-    let s = clamp(((c.target - l) * c.k - ((l - c.prev_len) / dt) * c.d) * dt, -c.max_speed, c.max_speed);
-    c.prev_len = l;
-    let l2 = l + s * dt;
-    c.act_len = if c.cur_len < l { l2 } else { l2.min(c.cur_len) };
 }
 
 // ---------------------------------------------------------------------------------
@@ -714,30 +702,6 @@ pub fn perp2axes(rows: &mut [DualRow], cx: &Ctx, p: &Perp2Axes) {
         n = wa.any_orthonormal_vector();
     }
     perp_row(rows, cx, p, n, s, -(wa.dot(wb)));
-}
-
-/// D3.24 VectorOnPlane — Studio (ControllerManager only).
-pub fn vector_on_plane(rows: &mut [DualRow], cx: &Ctx, p: &Perp2Axes, normal_a: Vec3) {
-    let nrm = cx.pa.rot(normal_a);
-    let v = cx.pa.rot(p.axis_a);
-    let pp = (v - nrm * v.dot(nrm)).normalize_or_zero();
-    let wb = cx.pb.rot(p.axis_b);
-    let mut n = pp.cross(wb);
-    let mut s = n.length();
-    if s > 0.0 {
-        n /= s;
-    }
-    if s < 1e-4 {
-        n = pp.any_orthonormal_vector();
-    }
-    let pw = pp.dot(wb);
-    let mut x = -pw;
-    if n.dot(nrm) < 0.0 && pw.abs() < 0.3 {
-        let phi = (pw / (pw + 1e-4)) * PI * 0.5;
-        x = phi.sin();
-        s = phi.cos();
-    }
-    perp_row(rows, cx, p, n, s, x);
 }
 
 // ---------------------------------------------------------------------------------

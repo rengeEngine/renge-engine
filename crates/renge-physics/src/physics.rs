@@ -15,6 +15,10 @@
 
 #[path = "physics_rope.rs"]
 mod rope;
+#[path = "stepping.rs"]
+mod stepping;
+#[path = "drives.rs"]
+mod drives;
 #[path = "physics_client.rs"]
 pub mod client;
 #[path = "physics_client_link.rs"]
@@ -34,7 +38,7 @@ use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Mutex;
 
 use glam::{Mat3, Quat, Vec3};
-use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::control::{CharacterLength, KinematicCharacterController};
 use rapier3d::prelude as rp;
 use rbx_dom_weak::types::{Ref, Variant};
 use rbx_dom_weak::ustr;
@@ -228,7 +232,7 @@ fn own_mass(d: &Document, r: Ref) -> PMass {
     }
 }
 
-/// The Studio solver's mass record of a part (solver/mass.rs, STEP §5b [L2]): shape code
+/// The mass record of a part (solver/mass.rs): shape code
 /// prim, size, density. None where `part_mass` takes another route (terrain, a worn
 /// accessory's Handle, a character's mesh Head).
 pub fn studio_part_mass(d: &Document, r: Ref) -> Option<crate::solver::mass::PartMass> {
@@ -820,14 +824,6 @@ fn mesh_shape_uncached(sig: &Sig, id: &str) -> Option<(rp::SharedShape, bool)> {
     }
 }
 
-fn rounded_cylinders() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        crate::solver::kind() != crate::solver::SolverKind::Rapier
-            && std::env::var("RENGE_SOLVER_ROUND_CYLINDERS").as_deref() != Ok("0")
-    })
-}
-
 /// The collider shape for a part, the shape's own offset inside the part,
 /// and whether a better (mesh) shape is still on its way.
 fn collider(sig: &Sig) -> (rp::ColliderBuilder, rp::Pose, bool) {
@@ -877,20 +873,12 @@ fn collider(sig: &Sig) -> (rp::ColliderBuilder, rp::Pose, bool) {
                 rp::Vector::ZERO,
                 rp::Rotation::from_rotation_z(-std::f32::consts::FRAC_PI_2),
             );
-            if rounded_cylinders() {
-                // Studio, GEOM §4: the collision support
-                // shape shrinks the core by 0.05 and dilates it by that margin.
-                // Assembly mass still comes from the unrounded part geometry.
-                const MARGIN: f32 = 0.05;
-                let h = h.max(Vec3::splat(0.025));
-                rp::ColliderBuilder::round_cylinder(
-                    (h.x - MARGIN).max(0.0),
-                    (h.y.min(h.z) - MARGIN).max(0.0),
-                    MARGIN,
-                )
-            } else {
-                rp::ColliderBuilder::cylinder(h.x, h.y.min(h.z))
-            }
+            // GEOM §4: the collision support shape shrinks the core by 0.05 and
+            // dilates it by that margin. Assembly mass still comes from the
+            // unrounded part geometry.
+            const MARGIN: f32 = 0.05;
+            let h = h.max(Vec3::splat(0.025));
+            rp::ColliderBuilder::round_cylinder((h.x - MARGIN).max(0.0), (h.y.min(h.z) - MARGIN).max(0.0), MARGIN)
         }
         3 => rp::ColliderBuilder::convex_hull(&pts(&[
             [-1.0, -1.0, -1.0],
@@ -928,6 +916,7 @@ fn collider(sig: &Sig) -> (rp::ColliderBuilder, rp::Pose, bool) {
         .density(mech::PART_DENSITY)
         .sensor(!sig.collide)
         .active_events(rp::ActiveEvents::COLLISION_EVENTS);
+    let b = b.active_hooks(stepping::mixing_hooks(hum_body::weights_data(sig.friction_weight, sig.elasticity_weight)));
     (b, offset, pending)
 }
 
@@ -963,143 +952,17 @@ fn is_legacy_mover(class: &str) -> bool {
     class.starts_with("Body") || class == "RocketPropulsion"
 }
 
-/// Enum.ActuatorRelativeTo (and BodyThrust's part space).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Frame {
-    World,
-    Att0,
-    Att1,
-    Part,
-}
-
-fn actuator_frame(v: Option<u32>) -> Frame {
-    match v {
-        Some(0) => Frame::Att0,
-        Some(1) => Frame::Att1,
-        _ => Frame::World,
-    }
-}
-
-/// How a constraint's force (or torque) is capped.
+/// What a mover's ReachedTarget waits for. (What it pushes with: drives.rs, from
+/// the constraint's description.)
 #[derive(Debug, Clone, Copy)]
-enum Limit {
+enum Goal {
     None,
-    Magnitude(f32),
-    /// Per-axis caps along the axes of a frame (ForceLimitMode.PerAxis).
-    PerAxis(Vec3, Frame),
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Law {
-    /// BodyForce (world, centre of mass), BodyThrust (part space, at
-    /// `at` in part space), VectorForce (frame; at Attachment0 unless
-    /// ApplyAtCenterOfMass).
-    Force {
-        force: Vec3,
-        frame: Frame,
-        at: Option<Vec3>,
-        at_att0: bool,
-    },
-    Torque {
-        torque: Vec3,
-        frame: Frame,
-    },
-    BodyVelocity {
-        vel: Vec3,
-        max: Vec3,
-        p: f32,
-    },
-    LinearVelocity {
-        mode: u32,
-        vel: Vec3,
-        line: Vec3,
-        line_vel: f32,
-        plane_vel: [f32; 2],
-        t1: Vec3,
-        t2: Vec3,
-        planar_max: Option<[f32; 2]>,
-        frame: Frame,
-        limit: Limit,
-    },
-    BodyPosition {
-        pos: Vec3,
-        max: Vec3,
-        p: f32,
-        d: f32,
-    },
-    /// `goal` None = Attachment1's position (TwoAttachment).
-    AlignPosition {
-        goal: Option<Vec3>,
-        limit: Limit,
-        max_vel: f32,
-        resp: f32,
-        rigid: bool,
-    },
-    BodyGyro {
-        rot: Quat,
-        max: Vec3,
-        p: f32,
-        d: f32,
-    },
-    /// `goal` None = Attachment1's orientation (TwoAttachment).
-    AlignOrientation {
-        goal: Option<Quat>,
-        primary_only: bool,
-        max_torque: f32,
-        max_angvel: f32,
-        resp: f32,
-        rigid: bool,
-    },
-    BodyAngularVelocity {
-        w: Vec3,
-        max: Vec3,
-        p: f32,
-    },
-    AngularVelocity {
-        w: Vec3,
-        frame: Frame,
-        max: f32,
-    },
-    /// RocketPropulsion: idle until Fire() (`live::rocket_fired`), then flies
-    /// at MaxSpeed toward Target + TargetOffset (thrust capped by MaxThrust)
-    /// and turns its front to it (TurnP / TurnD, MaxTorque); within
-    /// TargetRadius it stops and hovers where it is (Studio 0.705: the part
-    /// halts, ReachedTarget fires once) until Abort().
-    Rocket {
-        target: Ref,
-        offset: Vec3,
-        radius: f32,
-        max_speed: f32,
-        max_thrust: f32,
-        max_torque: Vec3,
-        turn_p: f32,
-        turn_d: f32,
-    },
-}
-
-/// An unlimited LinearVelocity is a rigid velocity constraint in Classic:
-/// it holds its velocity exactly whatever the floor's friction, where a
-/// force added before rapier's solver loses friction's share every step
-/// (a box driven at 10 on a Plastic floor ran at 9.02). Each step the
-/// velocity the drive meant to reach (`v_pred`) is compared with what came
-/// out of the solver; the loss along the constrained axes that isn't a
-/// contact holding the body back (wall / floor normals) is friction, and is
-/// added to the next step's push (`make_up`, a velocity), so the body moves
-/// at the target speed while touching the floor.
-/// The most friction make-up per step, in g·h (Classic's friction tops out at
-/// 2; a load stacked on the body presses harder).
-const LV_MAKE_UP_MAX_G: f32 = 4.0;
-
-#[derive(Debug, Clone, Copy, Default)]
-struct LvTrack {
-    /// Orthonormal constrained axes (world), `n` of them.
-    axes: [Vec3; 3],
-    n: usize,
-    /// The velocity the forces alone would give at the end of the step.
-    v_pred: Vec3,
-    make_up: Vec3,
-    /// Seen in this step's apply_movers.
-    live: bool,
+    /// BodyPosition: this place.
+    Place(Vec3),
+    /// RocketPropulsion: `offset` in the target part's space (in the world's without
+    /// one), to within TargetRadius. It is idle until Fire() (`live::rocket_fired`), and
+    /// once there it hovers where it is until Abort().
+    Rocket { target: Ref, offset: Vec3, radius: f32 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1110,7 +973,7 @@ struct Mover {
     part: Ref,
     att0: Option<Ref>,
     att1: Option<Ref>,
-    law: Law,
+    goal: Goal,
 }
 
 fn ref_prop(doc: &Document, r: Ref, name: &str) -> Option<Ref> {
@@ -1179,148 +1042,23 @@ fn read_mover(doc: &Document, ws: Ref, r: Ref) -> Option<Mover> {
     } else {
         ref_prop(doc, r, "Attachment1")
     };
-    let e = |name: &str| enum_u32(doc.prop(r, name));
-    let inf = f32::INFINITY;
-    // ForceLimitMode: Magnitude 0, PerAxis 1.
-    let limit = |mag: &str, axes: &str, frame: Frame| -> Limit {
-        if e("ForceLimitMode") == Some(1) {
-            Limit::PerAxis(vec(doc, r, axes).abs(), frame)
-        } else {
-            Limit::Magnitude(num(doc, r, mag, inf).abs())
+    let goal = match class {
+        "BodyPosition" => {
+            Goal::Place(vec3_of(doc.prop(r, "Position").or_else(|| doc.prop(r, "position"))).unwrap_or(Vec3::ZERO))
         }
-    };
-    let vec_alias = |primary: &str, legacy: &str| {
-        vec3_of(doc.prop(r, primary).or_else(|| doc.prop(r, legacy))).unwrap_or(Vec3::ZERO)
-    };
-    let law = match class {
-        "BodyForce" => Law::Force {
-            force: vec_alias("Force", "force"),
-            frame: Frame::World,
-            at: None,
-            at_att0: false,
-        },
-        "BodyThrust" => Law::Force {
-            force: vec_alias("Force", "force"),
-            frame: Frame::Part,
-            at: Some(vec_alias("Location", "location")),
-            at_att0: false,
-        },
-        "VectorForce" => Law::Force {
-            force: vec(doc, r, "Force"),
-            frame: actuator_frame(e("RelativeTo")),
-            at: None,
-            at_att0: !bool_prop(doc, r, "ApplyAtCenterOfMass", false),
-        },
-        "Torque" => Law::Torque {
-            torque: vec(doc, r, "Torque"),
-            frame: actuator_frame(e("RelativeTo")),
-        },
-        "BodyVelocity" => Law::BodyVelocity {
-            vel: vec_alias("Velocity", "velocity"),
-            max: vec_alias("MaxForce", "maxForce").abs(),
-            p: num(doc, r, "P", 1250.0),
-        },
-        "LinearVelocity" => {
-            let frame = actuator_frame(e("RelativeTo"));
-            let limited = bool_prop(doc, r, "ForceLimitsEnabled", true);
-            let per_axis = e("ForceLimitMode") == Some(1);
-            let plane = match doc.prop(r, "PlaneVelocity") {
-                Some(Variant::Vector2(v)) => [v.x, v.y],
-                _ => [0.0, 0.0],
-            };
-            let planar_max = match doc.prop(r, "MaxPlanarAxesForce") {
-                Some(Variant::Vector2(v)) if limited && per_axis => Some([v.x.abs(), v.y.abs()]),
-                _ => None,
-            };
-            Law::LinearVelocity {
-                // VelocityConstraintMode: Line 0, Plane 1, Vector 2.
-                mode: e("VelocityConstraintMode").unwrap_or(2),
-                vel: vec(doc, r, "VectorVelocity"),
-                line: vec(doc, r, "LineDirection"),
-                line_vel: num(doc, r, "LineVelocity", 0.0),
-                plane_vel: plane,
-                t1: vec(doc, r, "PrimaryTangentAxis"),
-                t2: vec(doc, r, "SecondaryTangentAxis"),
-                planar_max,
-                frame,
-                limit: if limited {
-                    limit("MaxForce", "MaxAxesForce", frame)
-                } else {
-                    Limit::None
-                },
-            }
-        }
-        "BodyPosition" => Law::BodyPosition {
-            pos: vec_alias("Position", "position"),
-            max: vec_alias("MaxForce", "maxForce").abs(),
-            p: num(doc, r, "P", 10000.0),
-            d: num(doc, r, "D", 1250.0),
-        },
-        "AlignPosition" => {
-            // PositionAlignmentMode: OneAttachment 0, TwoAttachment 1.
-            let one = e("Mode") == Some(0);
-            let frame = actuator_frame(e("ForceRelativeTo"));
-            Law::AlignPosition {
-                goal: one.then(|| vec(doc, r, "Position")),
-                limit: limit("MaxForce", "MaxAxesForce", frame),
-                max_vel: num(doc, r, "MaxVelocity", inf).abs(),
-                resp: num(doc, r, "Responsiveness", 10.0).max(0.0),
-                rigid: bool_prop(doc, r, "RigidityEnabled", false),
-            }
-        }
-        "BodyGyro" => Law::BodyGyro {
-            rot: rot_prop_alias(doc, r, "CFrame", "cframe"),
-            max: vec_alias("MaxTorque", "maxTorque").abs(),
-            p: num(doc, r, "P", 3000.0),
-            d: num(doc, r, "D", 500.0),
-        },
-        "AlignOrientation" => {
-            // OrientationAlignmentMode: OneAttachment 0, TwoAttachment 1.
-            let one = e("Mode") == Some(0);
-            Law::AlignOrientation {
-                goal: one.then(|| rot_prop(doc, r, "CFrame")),
-                // AlignType.PrimaryAxisParallel (2), or the deprecated
-                // PrimaryAxisOnly: only Attachment0's X axis is aligned.
-                // Perpendicular / LookAt types are treated as AllAxes.
-                primary_only: bool_prop(doc, r, "PrimaryAxisOnly", false)
-                    || e("AlignType") == Some(2),
-                max_torque: num(doc, r, "MaxTorque", inf).abs(),
-                max_angvel: num(doc, r, "MaxAngularVelocity", inf).abs(),
-                resp: num(doc, r, "Responsiveness", 10.0).max(0.0),
-                rigid: bool_prop(doc, r, "RigidityEnabled", false),
-            }
-        }
-        "BodyAngularVelocity" => Law::BodyAngularVelocity {
-            w: vec_alias("AngularVelocity", "angularvelocity"),
-            max: vec_alias("MaxTorque", "maxTorque").abs(),
-            p: num(doc, r, "P", 1250.0),
-        },
-        "AngularVelocity" => Law::AngularVelocity {
-            w: vec(doc, r, "AngularVelocity"),
-            frame: actuator_frame(e("RelativeTo")),
-            max: num(doc, r, "MaxTorque", inf).abs(),
-        },
-        "RocketPropulsion" => Law::Rocket {
+        "RocketPropulsion" => Goal::Rocket {
             target: ref_prop(doc, r, "Target").unwrap_or_else(Ref::none),
             offset: vec(doc, r, "TargetOffset"),
             radius: num(doc, r, "TargetRadius", 4.0).max(0.0),
-            max_speed: num(doc, r, "MaxSpeed", 30.0).max(0.0),
-            max_thrust: num(doc, r, "MaxThrust", 4000.0).abs(),
-            max_torque: vec3_of(doc.prop(r, "MaxTorque"))
-                .filter(|v| !v.is_nan())
-                .unwrap_or(Vec3::new(4e5, 4e5, 0.0))
-                .abs(),
-            turn_p: num(doc, r, "TurnP", 3000.0),
-            turn_d: num(doc, r, "TurnD", 500.0),
         },
-        _ => return None,
+        _ => Goal::None,
     };
     Some(Mover {
         inst: r,
         part,
         att0,
         att1,
-        law,
+        goal,
     })
 }
 
@@ -1363,17 +1101,6 @@ impl BodyState {
         self.inertia * (w_new - self.w) / h
     }
 
-    /// Implicit (backward Euler) angular servo: torque = p·θ + c·(ω_goal − ω_new) − d·ω_new,
-    /// solved for ω_new so stiff gains stay stable at the step rate.
-    fn angular_servo(&self, theta: Vec3, p: f32, d: f32, c: f32, w_goal: Vec3, h: f32) -> Vec3 {
-        let a = self.inertia / h + Mat3::from_diagonal(Vec3::splat(p * h + d + c));
-        let rhs = self.inertia * self.w / h + p * theta + c * w_goal;
-        if a.determinant().abs() < 1e-12 {
-            return Vec3::ZERO;
-        }
-        let w_new = a.inverse() * rhs;
-        self.torque_for(w_new, h)
-    }
 }
 
 /// Rotation vector (axis × angle, shortest way) taking `from` to `to`.
@@ -1389,10 +1116,6 @@ fn rot_error(from: Quat, to: Quat) -> Vec3 {
 /// error `e` (implicit, so any `w` is stable): the new relative velocity.
 fn critical(v_rel: Vec3, e: Vec3, w: f32, h: f32) -> Vec3 {
     (v_rel + h * w * w * e) / (1.0 + 2.0 * mech::ALIGN_DAMPING_RATIO * h * w + h * h * w * w)
-}
-
-fn clamp_axes(v: Vec3, max: Vec3) -> Vec3 {
-    v.clamp(-max, max)
 }
 
 // ------------------------------------------------------------------ events
@@ -1497,7 +1220,7 @@ struct PredictionSurfaces {
     dirty_before: rustc_hash::FxHashMap<Ref, UnpredictedColliderState>,
 }
 
-type PublishedPose = ([u32; 3], [u32; 4], Option<[u32; 9]>);
+type PublishedPose = ([u32; 3], [u32; 4]);
 
 struct Assembly {
     body: rp::RigidBodyHandle,
@@ -1509,7 +1232,7 @@ struct Assembly {
     ownership_radius: f32,
     /// Bit-exact body pose last published to the Document (invalidated on
     /// rebuild, teleport, or concurrent script edit). Avoids re-writing and
-    /// re-comparing thousands of stationary parts held by the throttle.
+    /// re-comparing thousands of stationary parts.
     last_published: Option<PublishedPose>,
 }
 
@@ -1586,10 +1309,6 @@ pub struct PhysicsFrame {
     max_steps: usize,
     due: f32,
     stepped: bool,
-    /// 60 Hz frames of elapsed time the frame budget dropped.
-    owed: u32,
-    /// A real-time batch: the environmental throttle adapts to its cost.
-    adaptive: bool,
 }
 
 type PhysicsJobOutput = (Box<Physics>, PhysicsFrame, Vec<(&'static str, f64, u64)>);
@@ -1598,24 +1317,9 @@ type PhysicsJobOutput = (Box<Physics>, PhysicsFrame, Vec<(&'static str, f64, u64
 /// and leaves DOM and Lua access to the caller.
 pub struct PhysicsJob {
     result: std::sync::mpsc::Receiver<std::thread::Result<PhysicsJobOutput>>,
-    hurry: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The frame's own ticks done so far, of `planned`.
-    progress: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    planned: u32,
-    /// Wall ms of a full tick and of a hurried one (moving averages when it started).
-    full_ms: f32,
-    hurried_ms: f32,
 }
 
 impl PhysicsJob {
-    /// The next frame wants the world now (play.rs, at the publication boundary): the
-    /// job steps only the Humanoid assemblies for the rest of its ticks and leaves the
-    /// environment's share owed (`Physics::advance_world`), so it finishes within about
-    /// one tick. Studio's client steps its character apart from the server's world;
-    /// here both share one world, so the world yields to the character instead.
-    pub fn hurry(&self) {
-        self.hurry.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
 
     /// Consume a completed job at the publication boundary.
     pub fn try_join(&self) -> Option<(Box<Physics>, PhysicsFrame)> {
@@ -1626,20 +1330,6 @@ impl PhysicsJob {
             Err(std::sync::mpsc::TryRecvError::Disconnected) => panic!("physics worker disconnected"),
         };
         Some(Self::finish_join(start, result))
-    }
-
-    /// Whether hurrying the unfinished job gets the frame its world sooner: always once
-    /// its own ticks are done (it is catching up the environment); before that, when
-    /// the rest of its ticks would take more than RENGE_PHYSICS_HURRY_MIN_MS (2) longer
-    /// in full than hurried. A world whose Humanoid-only ticks cost about what its full
-    /// ones do (a test place: ~100 NPCs, little else awake) is waited for as before.
-    pub fn should_hurry(&self) -> bool {
-        let done = self.progress.load(std::sync::atomic::Ordering::Relaxed);
-        if done >= self.planned {
-            return true;
-        }
-        let saving = (self.planned - done) as f32 * (self.full_ms - self.hurried_ms);
-        saving > hurry_min_ms()
     }
 
     /// Wait for the world when stopping or reading a final benchmark snapshot.
@@ -1764,9 +1454,9 @@ pub struct Physics {
     dyn_version: u64,
     /// Movement of loose assemblies only. Humanoid motion is tracked separately.
     loose_motion: u64,
-    /// RENGE_SOLVER=studio: the connector descriptions of the last frame and what
-    /// each was read from (physics_joints.rs `studio_constraints`).
-    pub(super) sj_cache: Option<joints::SjCache>,
+    /// The connector descriptions of the last frame and what
+    /// each was read from (physics_joints.rs `read_constraints`).
+    sj_cache: Option<joints::SjCache>,
     /// Masses of the fixed parts constraints end on, each with the shape it
     /// was worked out for (a hull's takes a walk over all its triangles).
     fixed_masses: std::sync::Mutex<HashMap<rp::ColliderHandle, (rp::SharedShape, f32)>>,
@@ -1787,7 +1477,6 @@ pub struct Physics {
     /// teleports.
     union_offsets: HashMap<rp::ColliderHandle, rp::Pose>,
     mesh_checked: Option<renge_core::time::Instant>,
-    controller: KinematicCharacterController,
     /// The Humanoid's body box mover (no steps, no snapping: the floor
     /// rays and the hip spring do that, as in Studio).
     hum_controller: KinematicCharacterController,
@@ -1832,17 +1521,13 @@ pub struct Physics {
     /// Hinge / BallSocket / Prismatic / … constraints under Workspace and
     /// the joints made for them (physics_joints.rs).
     joint_cons: HashSet<Ref>,
-    live_joints: HashMap<Ref, joints::LiveJoint>,
+    drives: drives::Drives,
+    /// Collider pairs (lower index first) that a constraint keeps from colliding.
+    no_collide: rustc_hash::FxHashSet<(u32, u32)>,
     /// The fixed body anchored constraint ends hang on.
     ground: Option<rp::RigidBodyHandle>,
     /// Bodies that carry mover forces from the last step (reset each step).
     pushed: HashSet<rp::RigidBodyHandle>,
-    /// Each pushed body's mover force and torque last step: a push that
-    /// changes keeps (or wakes) the body awake, a steady one lets it sleep.
-    pushed_last: HashMap<rp::RigidBodyHandle, (Vec3, Vec3)>,
-    /// Bodies driven by an unlimited LinearVelocity, for its friction
-    /// make-up (see `track_velocity_constraints`).
-    lv_track: HashMap<rp::RigidBodyHandle, LvTrack>,
     /// Workspace.Terrain and its streamed fixed triangle-mesh colliders (keyed
     /// by 32^3 voxel chunk coordinate, built on demand around active bodies,
     /// humanoids, and camera focus within a bounded budget).
@@ -1885,36 +1570,15 @@ pub struct Physics {
     pub char_group: String,
     /// Humanoid characters as dynamic assemblies (physics_humanoid.rs).
     pub hums: hum_body::Hums,
-    /// RENGE_SOLVER=studio: the player's character and the client's own loose parts
+    /// The player's character and the client's own loose parts
     /// (physics_client_link.rs).
     pub(crate) link: client_link::Link,
-    /// RENGE_SOLVER=studio: the Studio solver port steps the bodies and
-    /// rapier only finds the contacts (src/solver). None = rapier's pipeline.
-    pub studio: Option<Box<crate::solver::StudioSolver>>,
-    /// RENGE_SOLVER_STATS=1: bodies / contacts / islands counted after
-    /// every world step (either solver).
-    census: Option<Box<crate::solver::Census>>,
-    /// Workspace.PhysicsEnvironmentalThrottle and its adaptive level (throttle.rs).
-    throttle: crate::throttle::Throttle,
-    /// Play steps by wall time (not --fixed-dt): the throttle may adapt.
-    realtime: bool,
+    /// Held bodies, surface motion and mass records (stepping.rs).
+    stepping: stepping::Stepping,
     /// Fixed simulation (UseFixedSimulation, AuthorityMode Server): each
     /// step is one 1/60 s simulation frame of exactly its whole world ticks,
     /// with nothing carried over or run early (`prepare_frame`).
     fixed_step: bool,
-    /// Set by `PhysicsJob::hurry` while this world runs as a job.
-    hurry: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The running job's own ticks done (`PhysicsJob::should_hurry`).
-    progress: std::sync::Arc<std::sync::atomic::AtomicU32>,
-    /// Wall ms of a full tick and of a hurried one (moving averages).
-    tick_full_ms: f32,
-    tick_hurried_ms: f32,
-    /// 240 Hz ticks of environment time that hurried frames still owe (`advance_world`).
-    env_owed: u32,
-    /// The current 60 Hz frame's environment sits out for a hurried frame (owed).
-    env_hurried: bool,
-    /// 60 Hz frames since the environment last stepped a tick.
-    env_starved: u32,
     /// Tracked ControllerManager / ControllerPartSensor / BuoyancySensor / TrussPart / VehicleSeat refs.
     controller_refs: HashSet<Ref>,
     sensor_refs: HashSet<Ref>,
@@ -2024,33 +1688,15 @@ fn terrain_chunk_of_pos(p: Vec3) -> [i32; 3] {
     ]
 }
 
-/// Environment ticks owed at most (Play's 1/15 s game-step cap); older ones are lost, as a
-/// throttled frame's are.
-const ENV_OWED_MAX: u32 = (mech::MAX_FRAME_DT * mech::PHYSICS_HZ) as u32;
-/// Frames the environment may sit out in a row before a hurried job still catches up
-/// one frame of it: Studio's highest throttle level steps it one frame in 16
-/// (throttle.rs).
-const ENV_STARVE_MAX: u32 = 15;
-
-/// The bodies a throttled tick still steps (the throttle's exempt set, throttle.rs):
-/// each Humanoid's body and, seated on a loose seat, the seat's body (the SeatWeld makes
-/// the vehicle part of the character's assembly in Studio; here they are two bodies
-/// joined), with every dynamic body the solver's constraints join to those, through
-/// any number of constraints. Studio keeps a Humanoid's assembly at full rate
-/// and a joint throttles only when both its assemblies may [verified: matches
-/// Classic]. That the
-/// whole constraint-joined mechanism steps with it is an inference: a car's wheel held
-/// still on its hinge while the seated driver's chassis drove on pulled the joint apart,
-/// and its kept impulses flung the car (thousands of studs a second on a networked
-/// session, a test place with the throttle forced to Skip4; the same fling on a streamed-in batch's slow
-/// frames unforced).
-fn throttle_exempt_bodies(
+/// What streaming's focus is simulated with: each Humanoid's body, a loose seat it sits
+/// on, and every dynamic body constraints join to those, through any number of them.
+fn focus_bodies(
     hums: &hum_body::Hums,
     controllers: &[crate::controller::ManagerCfg],
     link: &client_link::Link,
     parts: &rustc_hash::FxHashMap<Ref, PartBody>,
     asms: &HashMap<u32, Assembly>,
-    joints: &crate::solver::joints::JointList,
+    joined: &[(rp::RigidBodyHandle, rp::RigidBodyHandle)],
     bodies: &rp::RigidBodySet,
 ) -> HashSet<rp::RigidBodyHandle> {
     let mut out: HashSet<rp::RigidBodyHandle> = hums
@@ -2069,13 +1715,9 @@ fn throttle_exempt_bodies(
         return out;
     }
     let mut adj: HashMap<rp::RigidBodyHandle, Vec<rp::RigidBodyHandle>> = HashMap::default();
-    for inst in joints.insts.iter().flatten().filter(|i| i.in_world) {
-        if let (Some(a), Some(b)) = (inst.a.body, inst.b.body) {
-            if a != b {
-                adj.entry(a).or_default().push(b);
-                adj.entry(b).or_default().push(a);
-            }
-        }
+    for &(a, b) in joined {
+        adj.entry(a).or_default().push(b);
+        adj.entry(b).or_default().push(a);
     }
     let mut stack: Vec<rp::RigidBodyHandle> = out.iter().copied().collect();
     while let Some(h) = stack.pop() {
@@ -2106,40 +1748,6 @@ fn controller_assemblies<'a>(
     })
 }
 
-/// RENGE_PHYSICS_HURRY=0: a publication waits for the whole world's batch (A/B).
-pub fn hurry_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("RENGE_PHYSICS_HURRY").as_deref() != Ok("0"))
-}
-
-/// RENGE_PHYSICS_CATCHUP=0: a hurried frame's environment ticks are lost, as a
-/// throttled frame's are, instead of owed (A/B).
-fn catch_up_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("RENGE_PHYSICS_CATCHUP").as_deref() != Ok("0"))
-}
-
-/// RENGE_PHYSICS_HURRY_MIN_MS: the least saving a hurry must promise
-/// (`PhysicsJob::should_hurry`).
-fn hurry_min_ms() -> f32 {
-    static M: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    *M.get_or_init(|| std::env::var("RENGE_PHYSICS_HURRY_MIN_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0))
-}
-
-fn ema(avg: &mut f32, ms: f32) {
-    *avg = if *avg == 0.0 { ms } else { 0.8 * *avg + 0.2 * ms };
-}
-
-/// `A/B/C`: find_named one segment at a time.
-fn find_path(doc: &Document, from: Ref, path: &str) -> Option<Ref> {
-    path.split('/').try_fold(from, |at, seg| doc.find_named(at, seg))
-}
-
-fn tick_dump_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("RENGE_TICK_DUMP").is_some())
-}
-
 /// The world step: Studio's 1/240 s. (hz, iterations, max steps a frame)
 /// RENGE_HUM_DEBUG is set (read once: the Humanoid paths asked the
 /// environment per character per step).
@@ -2161,6 +1769,7 @@ fn new_world(gravity: f32) -> rp::PhysicsWorld {
     // rapier's tolerances and sleep thresholds assume metre-sized objects;
     // Classic parts are measured in studs with 20× Earth gravity.
     world.integration_parameters.length_unit = mech::PHYSICS_LENGTH_UNIT;
+    world.integration_parameters.num_internal_stabilization_iterations = mech::PHYSICS_SETTLE_PASSES;
     world.physics_pipeline.counters.enable();
     world
 }
@@ -2213,20 +1822,6 @@ impl Physics {
             .workspace()
             .and_then(|w| f32_of(doc.prop(w, "Gravity")))
             .unwrap_or(mech::GRAVITY);
-        let controller = KinematicCharacterController {
-            up: rp::Vector::Y,
-            offset: CharacterLength::Absolute(mech::CHARACTER_HOVER),
-            slide: true,
-            autostep: Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(mech::CHARACTER_STEP_HEIGHT),
-                min_width: CharacterLength::Absolute(0.3),
-                include_dynamic_bodies: true,
-            }),
-            max_slope_climb_angle: mech::MAX_SLOPE_DEG.to_radians(),
-            min_slope_slide_angle: mech::MAX_SLOPE_DEG.to_radians(),
-            snap_to_ground: Some(CharacterLength::Absolute(0.5)),
-            ..Default::default()
-        };
         let hum_controller = KinematicCharacterController {
             up: rp::Vector::Y,
             offset: CharacterLength::Absolute(mech::HUMANOID_BOX_SKIN),
@@ -2285,7 +1880,6 @@ impl Physics {
             mesh_pending: HashMap::default(),
             union_offsets: HashMap::default(),
             mesh_checked: None,
-            controller,
             gravity,
             fluid_forces: false,
             air_density: mech::AIR_DENSITY_DEFAULT,
@@ -2296,11 +1890,10 @@ impl Physics {
             movers: HashMap::default(),
             ropes: HashSet::default(),
             joint_cons: HashSet::default(),
-            live_joints: HashMap::default(),
+            drives: Default::default(),
+            no_collide: Default::default(),
             ground: None,
             pushed: HashSet::default(),
-            pushed_last: HashMap::default(),
-            lv_track: HashMap::default(),
             terrain: None,
             terrain_chunks: HashMap::default(),
             terrain_empty_chunks: HashSet::default(),
@@ -2323,18 +1916,8 @@ impl Physics {
             char_group: renge_core::collision_groups::DEFAULT.to_string(),
             hums: Default::default(),
             link: Default::default(),
-            studio: (crate::solver::kind() != crate::solver::SolverKind::Rapier).then(|| Box::new(crate::solver::StudioSolver::new(crate::solver::kind()))),
-            census: std::env::var_os("RENGE_SOLVER_STATS").is_some().then(Default::default),
-            throttle: Default::default(),
-            realtime: false,
+            stepping: Default::default(),
             fixed_step: false,
-            hurry: Default::default(),
-            progress: Default::default(),
-            tick_full_ms: 0.0,
-            tick_hurried_ms: 0.0,
-            env_owed: 0,
-            env_hurried: false,
-            env_starved: 0,
             controller_refs: Default::default(),
             sensor_refs: Default::default(),
             truss_parts: Default::default(),
@@ -2448,14 +2031,12 @@ impl Physics {
     /// MinimumRadiusPause stops all client physics, PauseOutsideLoadedArea
     /// only the replication focus's assembly [verified: matches Classic].
     /// Here the focus's is
-    /// the character's mechanism (`throttle_exempt_bodies`). The held bodies
+    /// the character's mechanism (`focus_bodies`). The held bodies
     /// keep their velocity and go on with it.
     pub fn set_stream_pause(&mut self, pause: Option<bool>) {
         self.stream_pause = pause;
         if pause.is_none() {
-            if let Some(sv) = self.studio.as_mut() {
-                sv.paused.clear();
-            }
+            self.stepping.paused.clear();
         }
     }
 
@@ -2467,12 +2048,16 @@ impl Physics {
     /// The bodies `stream_pause` holds this frame.
     fn update_stream_paused(&mut self) {
         let Some(focus_only) = self.stream_pause else { return };
-        let Some(sv) = self.studio.as_mut() else { return };
-        sv.paused = if focus_only {
-            throttle_exempt_bodies(&self.hums, &self.controllers, &self.link, &self.parts, &self.asms, &sv.joints, &self.world.bodies)
+        self.stepping.paused = if focus_only {
+            focus_bodies(&self.hums, &self.controllers, &self.link, &self.parts, &self.asms, &self.joined_bodies(), &self.world.bodies)
         } else {
             self.world.bodies.iter().filter(|(_, b)| b.is_dynamic()).map(|(h, _)| h).collect()
         };
+    }
+
+    /// The pairs of bodies constraints join.
+    fn joined_bodies(&self) -> Vec<(rp::RigidBodyHandle, rp::RigidBodyHandle)> {
+        self.world.impulse_joints.iter().map(|(_, j)| (j.body1(), j.body2())).filter(|(a, b)| a != b).collect()
     }
 
     /// The parts the server gave this client to simulate (`set_owned`).
@@ -2572,20 +2157,6 @@ impl Physics {
             .workspace()
             .and_then(|w| f32_of(doc.prop(w, "Gravity")))
             .unwrap_or(mech::GRAVITY);
-        let controller = KinematicCharacterController {
-            up: rp::Vector::Y,
-            offset: CharacterLength::Absolute(mech::CHARACTER_HOVER),
-            slide: true,
-            autostep: Some(CharacterAutostep {
-                max_height: CharacterLength::Absolute(mech::CHARACTER_STEP_HEIGHT),
-                min_width: CharacterLength::Absolute(0.3),
-                include_dynamic_bodies: true,
-            }),
-            max_slope_climb_angle: mech::MAX_SLOPE_DEG.to_radians(),
-            min_slope_slide_angle: mech::MAX_SLOPE_DEG.to_radians(),
-            snap_to_ground: Some(CharacterLength::Absolute(0.5)),
-            ..Default::default()
-        };
         let hum_controller = KinematicCharacterController {
             up: rp::Vector::Y,
             offset: CharacterLength::Absolute(mech::HUMANOID_BOX_SKIN),
@@ -2649,7 +2220,6 @@ impl Physics {
             mesh_pending: HashMap::default(),
             union_offsets: HashMap::default(),
             mesh_checked: None,
-            controller,
             gravity,
             fluid_forces: false,
             air_density: mech::AIR_DENSITY_DEFAULT,
@@ -2660,11 +2230,10 @@ impl Physics {
             movers: HashMap::default(),
             ropes: HashSet::default(),
             joint_cons: HashSet::default(),
-            live_joints: HashMap::default(),
+            drives: Default::default(),
+            no_collide: Default::default(),
             ground: None,
             pushed: HashSet::default(),
-            pushed_last: HashMap::default(),
-            lv_track: HashMap::default(),
             terrain: None,
             terrain_chunks: HashMap::default(),
             terrain_empty_chunks: HashSet::default(),
@@ -2687,19 +2256,8 @@ impl Physics {
             char_group: renge_core::collision_groups::DEFAULT.to_string(),
             hums: Default::default(),
             link: Default::default(),
-            studio: (crate::solver::kind() != crate::solver::SolverKind::Rapier)
-                .then(|| Box::new(crate::solver::StudioSolver::new(crate::solver::kind()))),
-            census: std::env::var_os("RENGE_SOLVER_STATS").is_some().then(Default::default),
-            throttle: Default::default(),
-            realtime: false,
+            stepping: Default::default(),
             fixed_step: false,
-            hurry: Default::default(),
-            progress: Default::default(),
-            tick_full_ms: 0.0,
-            tick_hurried_ms: 0.0,
-            env_owed: 0,
-            env_hurried: false,
-            env_starved: 0,
             controller_refs: Default::default(),
             sensor_refs: Default::default(),
             truss_parts: Default::default(),
@@ -2769,7 +2327,7 @@ impl Physics {
             return StepResult::default();
         }
         let h = 1.0 / step_rate().0;
-        let max_chunk = (self.throttle.max_world_steps() as f32) * h;
+        let max_chunk = (mech::MAX_PHYSICS_STEPS as f32) * h;
         let mut combined = StepResult::default();
         while remaining > 0.0 {
             let chunk = remaining.min(max_chunk);
@@ -2795,23 +2353,7 @@ impl Physics {
     pub fn reconcile(&mut self, doc: &Document) {
         self.world = new_world(self.gravity);
         self.broadphase_dirty = true;
-        // A new world numbers its bodies and colliders from (0, 0) again, so
-        // whatever is kept by handle belonged to the old one and starts over:
-        // the Studio solver's records (one-part mass records, boxes, sleep and
-        // level state, contacts), the characters' and the client link's. Kept,
-        // a networked client's character body, the first body of the world
-        // `make_all_external` builds, took the old world's first loose part's
-        // mass record: a 19.1 character was integrated as 1.68 or 89.7 under
-        // a Humanoid force sized for 19.1, and flung (|ω| 4000 rad/s within
-        // half a second of spawning). The solver's configuration and
-        // clock phase are kept.
-        if let Some(solver) = self.studio.as_mut() {
-            let mut fresh = crate::solver::StudioSolver::new(solver.path);
-            fresh.cfg = solver.cfg.clone();
-            fresh.ticks = solver.ticks;
-            fresh.throttled = solver.throttled;
-            **solver = fresh;
-        }
+        self.stepping = Default::default();
         self.sj_cache = None;
         self.fixed_masses.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
         self.joint_reads.clear();
@@ -2822,8 +2364,6 @@ impl Physics {
             self.touch_refresh = true;
         }
         self.union_offsets.clear();
-        self.pushed_last.clear();
-        self.lv_track.clear();
         self.parts.clear();
         if let Some(s) = &mut self.prediction_surfaces {
             s.eligible.clear();
@@ -2838,7 +2378,8 @@ impl Physics {
         self.movers.clear();
         self.ropes.clear();
         self.joint_cons.clear();
-        self.live_joints.clear();
+        self.drives = Default::default();
+        self.no_collide.clear();
         self.ground = None;
         self.pushed.clear();
         self.terrain_chunks.clear();
@@ -2898,29 +2439,6 @@ impl Physics {
                 }
             }
         }
-        if let Some(sv) = self.studio.as_mut() {
-            // A fat leaf stays valid while the real AABB fits inside it;
-            // animated limbs can move without rewriting the map's query tree.
-            self.world.broad_phase.adaptive_change_detection_margin = true;
-            // Workspace.PhysicsSteppingMethod is authored in Studio. Default
-            // and Adaptive keep three assembly rates, Fixed uses only 240 Hz.
-            // Fixed simulation (UseFixedSimulation / AuthorityMode Server) also
-            // forces fixed 240 Hz stepping so bodies never change adaptive level
-            // mid-frame or diverge across rollback/resimulation.
-            let fixed_stepping = self.fixed_step
-                || renge_core::authority::effective(doc).fixed_simulation
-                || enum_u32(doc.prop(ws, "PhysicsSteppingMethod")) == Some(1);
-            sv.cfg.max_level = if fixed_stepping {
-                1
-            } else {
-                crate::solver::Config::default().max_level
-            };
-            // Part serials for the solver's pair order (narrow.rs `first_is_a`):
-            // only parts' are compared, so only parts are numbered, in the
-            // same order (numbering every instance under Workspace in a second
-            // walk was 31 ms of a large game's client world being made).
-            sv.number_parts(parts.into_iter());
-        }
         self.query_live = false;
         self.build(doc, ws, seeds, &HashSet::default());
         self.anchored_vel.retain(|r, _| self.parts.contains_key(r));
@@ -2930,15 +2448,17 @@ impl Physics {
     }
 
     fn prime(&mut self) {
-        if self.studio.is_some() {
-            // The Studio solver owns islands and sleep: rapier's pipeline never
-            // runs, so its island manager stays empty (crates/renge-physics/src/solver/step.rs).
-            self.world.detect_collisions(&(), &self.collector);
-        } else {
-            self.world.integration_parameters.dt = 1e-6;
-            self.world.step_with_events(&(), &self.collector);
-            self.world.integration_parameters.dt = 1.0 / step_rate().0;
+        // (Only to find who touches whom: nothing it pushed with is kept.)
+        let was: Vec<_> = self.world.bodies.iter().map(|(h, b)| (h, b.linvel(), b.angvel())).collect();
+        self.world.integration_parameters.dt = 1e-6;
+        self.world.step_with_events(&(), &self.collector);
+        self.world.integration_parameters.dt = 1.0 / step_rate().0;
+        for (h, v, w) in was {
+            if let Some(b) = self.world.bodies.get_mut(h) {
+                b.set_vels(rp::RigidBodyVelocity { linvel: v, angvel: w }, false);
+            }
         }
+        self.stepping.cold = true;
         self.collector
             .0
             .lock()
@@ -3014,9 +2534,6 @@ impl Physics {
             }
             self.by_collider.remove(&pb.collider);
             self.union_offsets.remove(&pb.collider);
-            if let Some(sv) = self.studio.as_mut() {
-                sv.support_changed(pb.collider);
-            }
             match pb.asm {
                 Some(id) => asms.push(id),
                 None => {
@@ -3030,9 +2547,7 @@ impl Physics {
             if let Some(a) = self.asms.remove(&id) {
                 debug_assert!(a.parts.iter().all(|p| !self.parts.contains_key(p)), "an assembly dropped in part");
                 self.dyn_version += 1;
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.remote.remove(&a.body);
-                }
+                self.stepping.forget(a.body);
                 self.world.remove_body(a.body);
             }
         }
@@ -3295,9 +2810,6 @@ impl Physics {
                     .world
                     .insert_collider(b.position(pose(xf) * offset), None);
                 self.register_collider(c, *r);
-                if let (Some(sv), Some(co)) = (self.studio.as_mut(), self.world.colliders.get(c)) {
-                    sv.note_collider(c, *r, co.shape());
-                }
                 if sig.box_offset != Vec3::ZERO
                     || sig.mesh.as_deref().is_some_and(|m| renge_core::mesh_bvh::union_offset(m) != Vec3::ZERO)
                 {
@@ -3350,19 +2862,14 @@ impl Physics {
             })
             .expect("non-empty assembly");
         let root_pose = pose(&info[&root].0);
-        // Humanoid characters stay upright (the rapier path's emulation). Not a dead
-        // character's loose parts (both paths: Studio's dead root part turns with the torso
-        // it rests on, probe T14srv_parts, lane DEATH), and not on the studio path, where a
-        // living Humanoid's body is `add_humanoid`'s and balances by its state's torque
-        // (SPEC §2.4); Studio locks no part's rotation.
-        let upright = self.studio.is_none()
-            && group.iter().any(|r| {
-                !self.dead_parts.contains(r)
-                    && doc
-                        .dom
-                        .get_by_ref(*r)
-                        .is_some_and(|i| i.name == "HumanoidRootPart")
-            });
+        // Humanoid characters stay upright; a dead one's loose parts don't.
+        let upright = group.iter().any(|r| {
+            !self.dead_parts.contains(r)
+                && doc
+                    .dom
+                    .get_by_ref(*r)
+                    .is_some_and(|i| i.name == "HumanoidRootPart")
+        });
         // Seed initial velocity: preserve across dynamic rebuilds, carry over
         // velocity assigned while Anchored = true (e.g. anchored projectiles
         // whose Velocity is set before unanchoring), or read saved Velocity.
@@ -3410,7 +2917,7 @@ impl Physics {
         let id = self.next_asm;
         self.next_asm += 1;
         let inv = root_pose.inverse();
-        // A one-part body's mass record for the Studio solver (STEP §5 [L2]).
+        // A one-part body's mass record.
         let mut studio_mass: Option<crate::solver::mass::PartMass> = None;
         // An assembly whose parts all weigh nothing still falls: Classic
         // ignores Massless for an assembly's root, and a body of no mass
@@ -3457,11 +2964,10 @@ impl Physics {
                     active: vol > 0.0,
                     aero: sig.fluid_forces,
                 };
-                let mp = if crate::solver::kind() != crate::solver::SolverKind::Rapier {
+                let mp = {
                     // Studio's own record (STEP §5b [L2]): the full tensor (a wedge's
                     // products of inertia), in the collider frame = the part's turned by
                     // `offset` (a cylinder's runs along Y in rapier, X in Classic).
-                    // (Only under the Studio solver, which leaves rapier's path as it was.)
                     match (!own_root).then(|| studio_part_mass(doc, *r)).flatten() {
                         Some(sm) => {
                             let o = glam::Mat3::from_quat(crate::solver::body::q(offset.rotation));
@@ -3473,8 +2979,6 @@ impl Physics {
                         }
                         None => rp::MassProperties::with_principal_inertia_frame(offset.inverse() * rv(pm.com), pm.mass, rv(pm.inertia), offset.rotation.inverse()),
                     }
-                } else {
-                    rp::MassProperties::new(offset.inverse() * rv(pm.com), pm.mass, rv(pm.inertia))
                 };
                 (mp, buoy)
             };
@@ -3483,9 +2987,6 @@ impl Physics {
                 .world
                 .insert_collider(b.position(local * offset), Some(body));
             self.register_collider(c, *r);
-            if let (Some(sv), Some(co)) = (self.studio.as_mut(), self.world.colliders.get(c)) {
-                sv.note_collider(c, *r, co.shape());
-            }
             if sig.box_offset != Vec3::ZERO
                 || sig.mesh.as_deref().is_some_and(|m| renge_core::mesh_bvh::union_offset(m) != Vec3::ZERO)
             {
@@ -3533,10 +3034,8 @@ impl Physics {
             // Studio: a one-part assembly r = 0.5·|s| (centre 0), else 0.5·|max − min| of
             // the union (×0.5 = ), stored.
             let rlen = if group.len() == 1 { 0.5 * studio_extent(&info[&group[0]].1).length() } else { 0.5 * (hi - lo).length() };
-            if let Some(sv) = self.studio.as_mut() {
-                sv.note_mass(body, studio_mass);
-                sv.note_box(body, lo, hi);
-                sv.note_char_len(body, rlen);
+            if let Some(m) = studio_mass {
+                self.stepping.mass.insert(body, m);
             }
             ((lo + hi) * 0.5, rlen)
         };
@@ -3603,15 +3102,15 @@ impl Physics {
             all = true;
             changed.extend(c2s.keys().copied());
         }
-        // RENGE_SOLVER=studio: replicated parts the client took out of its Workspace
+        // Replicated parts the client took out of its Workspace
         // (physics_client_link.rs).
-        if local_scenery && self.studio.is_some() && !client_link::off() && (all || !trees.is_empty()) {
+        if local_scenery && !client_link::off() && (all || !trees.is_empty()) {
             let _l = renge_core::bench::scope("ps_link_trees");
             self.link_note_trees(server, client, c2s, &trees, all);
         }
-        // RENGE_SOLVER=studio: CanCollide the client changed on a replicated part
+        // CanCollide the client changed on a replicated part
         // (physics_client_link.rs `nocollide`).
-        if local_scenery && self.studio.is_some() && !client_link::off() {
+        if local_scenery && !client_link::off() {
             if all {
                 self.link.nocollide.clear();
             }
@@ -3731,11 +3230,9 @@ impl Physics {
             if c.active_collision_types() != want {
                 c.set_active_collision_types(want);
             }
-            let hooks = if on {
-                rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR
-            } else {
-                rp::ActiveHooks::empty()
-            };
+            let filter = rp::ActiveHooks::FILTER_CONTACT_PAIRS | rp::ActiveHooks::FILTER_INTERSECTION_PAIR;
+            // (What the materials and surfaces asked for stays.)
+            let hooks = if on { c.active_hooks() | filter } else { c.active_hooks() - filter };
             if c.active_hooks() != hooks {
                 c.set_active_hooks(hooks);
             }
@@ -4141,10 +3638,6 @@ impl Physics {
                 } else {
                     0.5 * (hi - lo).length()
                 };
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.note_box(body, lo, hi);
-                    sv.note_char_len(body, rlen);
-                }
                 if let Some(a) = self.asms.get_mut(&asm_id) {
                     a.ownership_center = (lo + hi) * 0.5;
                     a.ownership_radius = rlen;
@@ -4358,15 +3851,12 @@ impl Physics {
                 }
             }
         }
-        // Full clear / terrain replacement: wake bodies in the old terrain bounds
-        // and drop all resident terrain colliders.
-        if let (Some((lo, hi)), Some(sv)) = (self.terrain_bounds, self.studio.as_mut()) {
-            sv.region_changed(lo, hi);
+        // All of it went or was replaced.
+        if let Some((lo, hi)) = self.terrain_water_bounds {
+            self.wake_region(lo, hi);
         }
         for (_, chunk) in self.terrain_chunks.drain() {
-            if let Some(sv) = self.studio.as_mut() {
-                sv.contacts.terrain_mats.remove(&chunk.handle.into_raw_parts().0);
-            }
+            self.stepping.terrain_mats.remove(&chunk.handle);
             self.by_collider.remove(&chunk.handle);
             self.world.remove_collider(chunk.handle);
         }
@@ -4392,17 +3882,32 @@ impl Physics {
 
     /// Wakes sleeping bodies overlapping the world bounds of `chunks`.
     fn wake_terrain_chunks(&mut self, chunks: &[[i32; 3]]) {
-        if let Some(sv) = self.studio.as_mut() {
-            let chunk_studs = terrain::VOXEL * 32.0;
-            let mut lo = Vec3::splat(f32::MAX);
-            let mut hi = Vec3::splat(f32::MIN);
-            for k in chunks {
-                let c_lo = Vec3::new(k[0] as f32, k[1] as f32, k[2] as f32) * chunk_studs;
-                lo = lo.min(c_lo);
-                hi = hi.max(c_lo + Vec3::splat(chunk_studs));
-            }
-            if lo.x <= hi.x {
-                sv.region_changed(lo, hi);
+        let studs = terrain::VOXEL * 32.0;
+        for k in chunks {
+            let lo = Vec3::new(k[0] as f32, k[1] as f32, k[2] as f32) * studs;
+            self.wake_region(lo, lo + Vec3::splat(studs));
+        }
+    }
+
+    /// Wakes the sleeping bodies that reach into a box: what held them there changed.
+    fn wake_region(&mut self, lo: Vec3, hi: Vec3) {
+        let world = &mut self.world;
+        let asleep: Vec<rp::RigidBodyHandle> = self
+            .asms
+            .values()
+            .map(|a| a.body)
+            .filter(|b| world.bodies.get(*b).is_some_and(|b| {
+                b.is_dynamic()
+                    && b.is_sleeping()
+                    && b.colliders().iter().filter_map(|c| world.colliders.get(*c)).any(|c| {
+                        let bb = c.compute_aabb();
+                        gv(bb.maxs).cmpge(lo).all() && gv(bb.mins).cmple(hi).all()
+                    })
+            }))
+            .collect();
+        for b in asleep {
+            if let Some(b) = world.bodies.get_mut(b) {
+                b.wake_up(true);
             }
         }
     }
@@ -4418,9 +3923,7 @@ impl Physics {
             self.terrain_empty_chunks.remove(k);
             if let Some(chunk) = self.terrain_chunks.remove(k) {
                 self.terrain_tris = self.terrain_tris.saturating_sub(chunk.tris);
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.contacts.terrain_mats.remove(&chunk.handle.into_raw_parts().0);
-                }
+                self.stepping.terrain_mats.remove(&chunk.handle);
                 self.by_collider.remove(&chunk.handle);
                 self.world.remove_collider(chunk.handle);
                 self.broadphase_dirty = true;
@@ -4761,15 +4264,17 @@ impl Physics {
                         self.terrain_empty_chunks.insert(key);
                     }
                     Some((shape, n, mats)) => {
+                        // (The chunk stands in for what tells refs with one serial apart.)
+                        let place = (std::hash::BuildHasher::hash_one(&rustc_hash::FxBuildHasher, key) >> 40) | 1;
                         let b = rp::ColliderBuilder::new(shape)
+                            .solve_order(rbx_dom_weak::ref_order_u64(terrain_ref) & !0xff_ffff | place)
                             .friction(mech::TERRAIN_FRICTION)
                             .restitution(mech::TERRAIN_ELASTICITY)
-                            .user_data(crate::solver::contact::TERRAIN_MAT_FLAG)
+                            .user_data(stepping::TERRAIN_FLAG)
+                            .active_hooks(hum_body::CHARACTER_HOOKS)
                             .active_events(rp::ActiveEvents::COLLISION_EVENTS);
                         let c = self.world.insert_collider(b, None);
-                        if let Some(sv) = self.studio.as_mut() {
-                            sv.contacts.terrain_mats.insert(c.into_raw_parts().0, mats);
-                        }
+                        self.stepping.terrain_mats.insert(c, mats.clone());
                         self.register_collider(c, terrain_ref);
                         self.broadphase_dirty = true;
                         self.terrain_chunks.insert(
@@ -4813,9 +4318,7 @@ impl Physics {
             let Some(vk) = victim else { break };
             if let Some(chunk) = self.terrain_chunks.remove(&vk) {
                 self.terrain_tris = self.terrain_tris.saturating_sub(chunk.tris);
-                if let Some(sv) = self.studio.as_mut() {
-                    sv.contacts.terrain_mats.remove(&chunk.handle.into_raw_parts().0);
-                }
+                self.stepping.terrain_mats.remove(&chunk.handle);
                 self.by_collider.remove(&chunk.handle);
                 self.world.remove_collider(chunk.handle);
                 self.broadphase_dirty = true;
@@ -4844,566 +4347,12 @@ impl Physics {
         xform_of(doc, r)
     }
 
-    /// An attachment's world frame (its parent part's pose times its CFrame).
-    fn attachment_xform(&self, doc: &Document, a: Ref) -> Option<Xform> {
-        // A client-only attachment on a character part (set_client_movers).
-        if let Some((part, local)) = self.hums.foreign_att.get(&a) {
-            let pxf = self.part_xform(doc, *part)?;
-            return Some(Xform { pos: pxf.pos + pxf.rot * local.pos, rot: pxf.rot * local.rot });
-        }
-        let part = doc.dom.get_by_ref(a)?.parent();
-        let pxf = self.part_xform(doc, part)?;
-        let local = match doc.prop(a, "CFrame") {
-            Some(Variant::CFrame(cf)) => Xform::from_cframe(&cf).orthonormalized(),
-            _ => Xform {
-                pos: Vec3::ZERO,
-                rot: Mat3::IDENTITY,
-            },
-        };
-        Some(Xform {
-            pos: pxf.pos + pxf.rot * local.pos,
-            rot: pxf.rot * local.rot,
-        })
-    }
-
-    /// Linear and angular velocity of the body an attachment's part rides on.
-    fn attachment_motion(&self, doc: &Document, a: Ref) -> (Vec3, Vec3) {
-        let part = match self.hums.foreign_att.get(&a) {
-            Some((p, _)) => *p,
-            None => doc
-                .dom
-                .get_by_ref(a)
-                .map(|i| i.parent())
-                .unwrap_or_else(Ref::none),
-        };
-        match self.body_of(part).and_then(|h| self.world.bodies.get(h)) {
-            Some(b) => (gv(b.linvel()), gv(b.angvel())),
-            None => (Vec3::ZERO, Vec3::ZERO),
-        }
-    }
-
-    fn frame_rot(&self, doc: &Document, m: &Mover, part: &Xform, frame: Frame) -> Option<Mat3> {
-        Some(match frame {
-            Frame::World => Mat3::IDENTITY,
-            Frame::Part => part.rot,
-            Frame::Att0 => self.attachment_xform(doc, m.att0?)?.rot,
-            Frame::Att1 => self.attachment_xform(doc, m.att1?)?.rot,
-        })
-    }
-
-    fn limit(&self, doc: &Document, m: &Mover, part: &Xform, f: Vec3, limit: Limit) -> Vec3 {
-        match limit {
-            Limit::None => f,
-            Limit::Magnitude(max) => f.clamp_length_max(max),
-            Limit::PerAxis(max, frame) => {
-                let rot = self
-                    .frame_rot(doc, m, part, frame)
-                    .unwrap_or(Mat3::IDENTITY);
-                rot * clamp_axes(rot.transpose() * f, max)
-            }
-        }
-    }
-
-    /// The world axes an unlimited LinearVelocity (ForceLimitsEnabled off, or
-    /// infinite MaxForce) holds rigidly; None for limited ones and others.
-    fn unlimited_velocity_axes(&self, doc: &Document, m: &Mover, part: &Xform) -> Option<Vec<Vec3>> {
-        let Law::LinearVelocity {
-            mode,
-            line,
-            t1,
-            t2,
-            planar_max,
-            frame,
-            limit,
-            ..
-        } = m.law
-        else {
-            return None;
-        };
-        let unlimited = match limit {
-            Limit::None => true,
-            Limit::Magnitude(x) => x.is_infinite(),
-            Limit::PerAxis(v, _) => v.min_element().is_infinite(),
-        } && planar_max.is_none_or(|p| p[0].is_infinite() && p[1].is_infinite());
-        if !unlimited {
-            return None;
-        }
-        let rot = self.frame_rot(doc, m, part, frame)?;
-        Some(match mode {
-            0 => vec![rot * line],
-            1 => vec![rot * t1, rot * t2],
-            _ => vec![Vec3::X, Vec3::Y, Vec3::Z],
-        })
-    }
-
-    /// After a solver step: each unlimited LinearVelocity body's velocity
-    /// lost along its axes to friction becomes next step's make-up (LvTrack).
-    fn track_velocity_constraints(&mut self) {
-        if self.lv_track.is_empty() {
-            return;
-        }
-        let h = self.world.integration_parameters.dt;
-        let cap = gv(self.world.gravity).length().max(1.0) * h * LV_MAKE_UP_MAX_G;
-        let bodies: Vec<rp::RigidBodyHandle> = self.lv_track.keys().copied().collect();
-        for body in bodies {
-            let Some(b) = self.world.bodies.get(body) else {
-                self.lv_track.remove(&body);
-                continue;
-            };
-            let v = gv(b.linvel());
-            // Contact normals: what holds the body back along them is the
-            // contact (walls, slopes), not friction.
-            let mut normals: Vec<Vec3> = Vec::new();
-            for &c in b.colliders() {
-                for pair in self.world.narrow_phase.contact_pairs_with(c) {
-                    // Pairs the Studio solver's narrow.rs makes alone: its points (no parry manifolds).
-                    if let Some(sv) = self.studio.as_ref() {
-                        let mut ns: Vec<Vec3> = Vec::new();
-                        if sv.external_points(pair.collider1, pair.collider2, |_, n, _| {
-                            if ns.is_empty() {
-                                ns.push(n);
-                            }
-                        }) {
-                            for n in ns {
-                                let mut n = if pair.collider1 == c { n } else { -n };
-                                for o in &normals {
-                                    n -= *o * o.dot(n);
-                                }
-                                if n.length_squared() > 1e-4 {
-                                    normals.push(n.normalize());
-                                }
-                            }
-                            continue;
-                        }
-                    }
-                    if !pair.has_any_active_contact() {
-                        continue;
-                    }
-                    for mf in pair.manifolds() {
-                        if mf.data.solver_contacts.is_empty() {
-                            continue;
-                        }
-                        let mut n = gv(mf.data.normal);
-                        for o in &normals {
-                            n -= *o * o.dot(n);
-                        }
-                        if n.length_squared() > 1e-4 {
-                            normals.push(n.normalize());
-                        }
-                    }
-                }
-            }
-            let Some(t) = self.lv_track.get_mut(&body) else { continue };
-            if normals.is_empty() {
-                t.make_up = Vec3::ZERO;
-                continue;
-            }
-            let loss = t.v_pred - v;
-            let mut l: Vec3 = t.axes[..t.n].iter().map(|a| *a * a.dot(loss)).sum();
-            for n in &normals {
-                l -= *n * n.dot(l);
-            }
-            // (What's left may have tilted off the axes: keep it on them.)
-            let l: Vec3 = t.axes[..t.n].iter().map(|a| *a * a.dot(l)).sum();
-            t.make_up = if l.is_finite() { l.clamp_length_max(cap) } else { Vec3::ZERO };
-        }
-    }
-
-    /// The (force, torque) a mover puts on its body this step. Forces act at
-    /// the centre of mass unless the law names a point; `g` is gravity.
-    fn mover_effort(
-        &self,
-        doc: &Document,
-        m: &Mover,
-        st: &BodyState,
-        part: &Xform,
-        g: Vec3,
-        h: f32,
-    ) -> Option<(Vec3, Vec3)> {
-        let mass = st.mass;
-        // Force that brings the body to `v_new` in one step, gravity included.
-        let force_for = |v_new: Vec3| mass * (v_new - st.v) / h - mass * g;
-        Some(match m.law {
-            Law::Force {
-                force,
-                frame,
-                at,
-                at_att0,
-            } => {
-                let f = self.frame_rot(doc, m, part, frame)? * force;
-                let point = match (at, at_att0) {
-                    (Some(loc), _) => part.pos + part.rot * loc,
-                    (None, true) => self.attachment_xform(doc, m.att0?)?.pos,
-                    (None, false) => st.com,
-                };
-                (f, (point - st.com).cross(f))
-            }
-            Law::Torque { torque, frame } => {
-                (Vec3::ZERO, self.frame_rot(doc, m, part, frame)? * torque)
-            }
-            Law::BodyVelocity { vel, max, p } => {
-                // Velocity servo: force P·(goal − v) (P scaled by
-                // BODY_MOVER_P_SCALE) solved implicitly, plus the weight it
-                // holds up; capped per world axis by MaxForce.
-                let p = p * mech::BODY_MOVER_P_SCALE;
-                if p <= 0.0 {
-                    return None;
-                }
-                let v_new = (mass * st.v / h + p * vel) / (mass / h + p);
-                (clamp_axes(force_for(v_new), max), Vec3::ZERO)
-            }
-            Law::LinearVelocity {
-                mode,
-                vel,
-                line,
-                line_vel,
-                plane_vel,
-                t1,
-                t2,
-                planar_max,
-                frame,
-                limit,
-            } => {
-                // A velocity constraint: closes CONSTRAINT_RIGID_FRACTION of
-                // the velocity error each step along its constrained axes.
-                let rot = self.frame_rot(doc, m, part, frame)?;
-                let k = mech::CONSTRAINT_RIGID_FRACTION;
-                let along = |axis: Vec3, goal: f32| {
-                    axis * (mass * k * (goal - st.v.dot(axis)) / h - mass * g.dot(axis))
-                };
-                let f = match mode {
-                    0 => {
-                        let d = (rot * line).normalize_or_zero();
-                        if d == Vec3::ZERO {
-                            return None;
-                        }
-                        self.limit(doc, m, part, along(d, line_vel), limit)
-                    }
-                    1 => {
-                        let a = (rot * t1).normalize_or_zero();
-                        let b = rot * t2;
-                        let b = (b - a * a.dot(b)).normalize_or_zero();
-                        if a == Vec3::ZERO || b == Vec3::ZERO {
-                            return None;
-                        }
-                        let (fa, fb) = (along(a, plane_vel[0]), along(b, plane_vel[1]));
-                        match (planar_max, limit) {
-                            (Some(pm), _) => {
-                                fa.clamp_length_max(pm[0]) + fb.clamp_length_max(pm[1])
-                            }
-                            (None, Limit::Magnitude(x)) => (fa + fb).clamp_length_max(x),
-                            _ => fa + fb,
-                        }
-                    }
-                    _ => {
-                        let goal = rot * vel;
-                        let f = mass * k * (goal - st.v) / h - mass * g;
-                        self.limit(doc, m, part, f, limit)
-                    }
-                };
-                (f, Vec3::ZERO)
-            }
-            Law::BodyPosition { pos, max, p, d } => {
-                // Studio's BodyPosition closes the gap at a first-order
-                // rate independent of mass, λ = 386·P / max(D, 196)²
-                // (fitted to Studio 0.744: P 1e4 D 1250 → 2.47/s, P 4e4 →
-                // 9.88, D 5000 → 0.154, P 1e3 D 100 → ≈10), holding the
-                // part's weight; the force is capped per world axis by
-                // MaxForce (a 4-stud cube at the default 4000 falls, as in
-                // Studio). ReachedTarget: within 0.1 stud (
-                // compares the squared gap with 0.01).
-                let dd = d.max(196.0);
-                let lambda = (386.0 * p.max(0.0) / (dd * dd)).min(0.9 / h);
-                let e = pos - part.pos;
-                (clamp_axes(force_for(e * lambda), max), Vec3::ZERO)
-            }
-            Law::AlignPosition {
-                goal,
-                limit,
-                max_vel,
-                resp,
-                rigid,
-            } => {
-                // Critically damped spring with natural frequency
-                // Responsiveness (1/s) on Attachment0's position, holding its
-                // weight, speed capped by MaxVelocity, force by MaxForce.
-                // RigidityEnabled: reach the goal in one step, no limits.
-                let p0 = self.attachment_xform(doc, m.att0?)?.pos;
-                let (target, vt) = match goal {
-                    Some(p) => (p, Vec3::ZERO),
-                    None => {
-                        let a1 = m.att1?;
-                        (
-                            self.attachment_xform(doc, a1)?.pos,
-                            self.attachment_motion(doc, a1).0,
-                        )
-                    }
-                };
-                let e = target - p0;
-                if rigid {
-                    (
-                        force_for(vt + mech::CONSTRAINT_RIGID_FRACTION * e / h),
-                        Vec3::ZERO,
-                    )
-                } else {
-                    let vr = critical(st.v - vt, e, resp, h).clamp_length_max(max_vel);
-                    (
-                        self.limit(doc, m, part, force_for(vt + vr), limit),
-                        Vec3::ZERO,
-                    )
-                }
-            }
-            Law::Rocket {
-                target,
-                offset,
-                max_speed,
-                max_thrust,
-                max_torque,
-                turn_p,
-                turn_d,
-                ..
-            } => {
-                let Some(state) = live::rocket(m.inst) else {
-                    return None;
-                };
-                let goal = if target.is_some() {
-                    self.part_xform(doc, target)?.apply(offset)
-                } else {
-                    offset
-                };
-                let f = match state {
-                    // Hovering where it reached the target.
-                    Some(hold) => force_for((hold - part.pos) * 0.5 / h),
-                    None => {
-                        let dir = (goal - part.pos).normalize_or_zero();
-                        force_for(dir * max_speed)
-                    }
-                };
-                let f = f.clamp_length_max(max_thrust + mass * g.length());
-                // Turn the front (−Z) toward the goal.
-                let look = (goal - part.pos).normalize_or_zero();
-                let t = if look != Vec3::ZERO {
-                    let q = Quat::from_mat3(&part.rot).normalize();
-                    let want = Quat::from_rotation_arc(q * Vec3::NEG_Z, look) * q;
-                    let p = (turn_p * mech::BODY_MOVER_P_SCALE).max(0.0);
-                    let d = (turn_d * mech::BODY_MOVER_P_SCALE).max(0.0);
-                    clamp_axes(st.angular_servo(rot_error(q, want), p, d, 0.0, Vec3::ZERO, h), max_torque)
-                } else {
-                    Vec3::ZERO
-                };
-                (f, t)
-            }
-            Law::BodyGyro { rot, max, p, d } => {
-                // Angular spring-damper: torque P·θ − D·ω (scaled by
-                // BODY_MOVER_P_SCALE), solved implicitly with the world
-                // inertia; capped per world axis by MaxTorque.
-                let q = Quat::from_mat3(&part.rot).normalize();
-                let theta = rot_error(q, rot);
-                let p = (p * mech::BODY_MOVER_P_SCALE).max(0.0);
-                let d = (d * mech::BODY_MOVER_P_SCALE).max(0.0);
-                (
-                    Vec3::ZERO,
-                    clamp_axes(st.angular_servo(theta, p, d, 0.0, Vec3::ZERO, h), max),
-                )
-            }
-            Law::AlignOrientation {
-                goal,
-                primary_only,
-                max_torque,
-                max_angvel,
-                resp,
-                rigid,
-            } => {
-                let q0 = Quat::from_mat3(&self.attachment_xform(doc, m.att0?)?.rot).normalize();
-                let (qt, wt) = match goal {
-                    Some(q) => (q, Vec3::ZERO),
-                    None => {
-                        let a1 = m.att1?;
-                        (
-                            Quat::from_mat3(&self.attachment_xform(doc, a1)?.rot).normalize(),
-                            self.attachment_motion(doc, a1).1,
-                        )
-                    }
-                };
-                let theta = if primary_only {
-                    let arc = Quat::from_rotation_arc(q0 * Vec3::X, qt * Vec3::X);
-                    rot_error(Quat::IDENTITY, arc)
-                } else {
-                    rot_error(q0, qt)
-                };
-                if rigid {
-                    (
-                        Vec3::ZERO,
-                        st.torque_for(wt + mech::CONSTRAINT_RIGID_FRACTION * theta / h, h),
-                    )
-                } else {
-                    let wr = critical(st.w - wt, theta, resp, h).clamp_length_max(max_angvel);
-                    (
-                        Vec3::ZERO,
-                        st.torque_for(wt + wr, h).clamp_length_max(max_torque),
-                    )
-                }
-            }
-            Law::BodyAngularVelocity { w, max, p } => {
-                // Angular velocity servo: torque P·(goal − ω), implicit.
-                let p = (p * mech::BODY_MOVER_P_SCALE).max(0.0);
-                (
-                    Vec3::ZERO,
-                    clamp_axes(st.angular_servo(Vec3::ZERO, 0.0, 0.0, p, w, h), max),
-                )
-            }
-            Law::AngularVelocity { w, frame, max } => {
-                let goal = self.frame_rot(doc, m, part, frame)? * w;
-                let wn = st.w + mech::CONSTRAINT_RIGID_FRACTION * (goal - st.w);
-                (Vec3::ZERO, st.torque_for(wn, h).clamp_length_max(max))
-            }
-        })
-    }
-
-    /// Puts every mover's force and torque on its body for the next step.
-    /// Forces from the previous step are cleared first; bodies that get a
-    /// non-zero push are woken.
-    fn apply_movers(&mut self, doc: Option<&Document>) {
+    /// Clears what the last step was pushed with. (The movers' own push: `Drives`.)
+    fn clear_pushes(&mut self) {
         for h in self.pushed.drain() {
             if let Some(b) = self.world.bodies.get_mut(h) {
                 b.reset_forces(false);
                 b.reset_torques(false);
-            }
-        }
-        for t in self.lv_track.values_mut() {
-            t.live = false;
-        }
-        let Some(doc) = doc.filter(|_| !self.movers.is_empty() || !self.hums.foreign.is_empty()) else {
-            self.lv_track.clear();
-            return;
-        };
-        let h = self.world.integration_parameters.dt;
-        let g = gv(self.world.gravity);
-        let mut out: Vec<(rp::RigidBodyHandle, Vec3, Vec3)> = Vec::new();
-        let mut states: HashMap<rp::RigidBodyHandle, BodyState> = HashMap::default();
-        let mut lv_axes: HashMap<rp::RigidBodyHandle, Vec<Vec3>> = HashMap::default();
-        // RENGE_SOLVER=studio: every mover class is the solver's (rows, a Solver::Force
-        // item, or a JOINT Open hook): studio_constraints. Still accumulate Force/Torque
-        // movers on Humanoid bodies into `hums.fext` so the Humanoid controller sees
-        // server-created BodyForce/VectorForce (e.g. Gravity Coil) without double-applying
-        // them to `out`.
-        let studio = self.studio.is_some();
-        for (m, apply_to_out) in self
-            .movers
-            .values()
-            .filter(|m| !studio || matches!(m.law, Law::Force { .. } | Law::Torque { .. }))
-            .map(|m| (m, !studio))
-            .chain(self.hums.foreign.values().map(|m| (m, true)))
-        {
-            // A character's part rides on its Humanoid body (physics_humanoid.rs).
-            let (body, part, is_hum) = match self.parts.get(&m.part) {
-                Some(pb) => {
-                    let Some(body) = pb.asm.and_then(|id| self.asms.get(&id)).map(|a| a.body) else {
-                        continue;
-                    };
-                    let Some(b) = self.world.bodies.get(body) else {
-                        continue;
-                    };
-                    (body, xform(&(*b.position() * pb.local)), false)
-                }
-                None => {
-                    let (Some(body), Some(xf)) = (self.humanoid_body_of(m.part), self.humanoid_part_xform(m.part)) else {
-                        continue;
-                    };
-                    (body, xf, true)
-                }
-            };
-            if !apply_to_out && !is_hum {
-                continue;
-            }
-            let Some(b) = self.world.bodies.get(body) else {
-                continue;
-            };
-            if !states.contains_key(&body) {
-                let Some(st) = BodyState::of(b) else { continue };
-                states.insert(body, st);
-            }
-            let st = &states[&body];
-            if let Some((f, t)) = self.mover_effort(doc, m, st, &part, g, h) {
-                if f.is_finite() && t.is_finite() {
-                    // Studio's force accumulator holds the
-                    // force-type movers, not the solver constraints.
-                    if matches!(m.law, Law::Force { .. } | Law::Torque { .. }) {
-                        let e = self.hums.fext.entry(body).or_default();
-                        e.0 += f;
-                        e.1 += t;
-                    }
-                    if apply_to_out {
-                        out.push((body, f, t));
-                        if let Some(axes) = self.unlimited_velocity_axes(doc, m, &part) {
-                            lv_axes.entry(body).or_default().extend(axes);
-                        }
-                    }
-                }
-            }
-        }
-        // Unlimited LinearVelocity: last step's friction loss made up, and
-        // the velocity the push should give recorded for after the step.
-        let mut totals: HashMap<rp::RigidBodyHandle, Vec3> = HashMap::default();
-        for (body, f, _) in &out {
-            *totals.entry(*body).or_default() += *f;
-        }
-        for (body, list) in lv_axes {
-            let Some(st) = states.get(&body) else { continue };
-            let mut axes = [Vec3::ZERO; 3];
-            let mut n = 0;
-            for a in list {
-                let mut a = a;
-                for b in &axes[..n] {
-                    a -= *b * b.dot(a);
-                }
-                if n < 3 && a.length_squared() > 1e-6 {
-                    axes[n] = a.normalize();
-                    n += 1;
-                }
-            }
-            let t = self.lv_track.entry(body).or_default();
-            let make_up = if t.n == n { t.make_up } else { Vec3::ZERO };
-            let f_make_up = st.mass * make_up / h;
-            out.push((body, f_make_up, Vec3::ZERO));
-            let total = totals.get(&body).copied().unwrap_or(Vec3::ZERO) + f_make_up;
-            *t = LvTrack {
-                axes,
-                n,
-                v_pred: st.v + (total / st.mass + g) * h,
-                make_up,
-                live: true,
-            };
-        }
-        self.lv_track.retain(|_, t| t.live);
-        // Each body's total push this step.
-        let mut push: HashMap<rp::RigidBodyHandle, (Vec3, Vec3)> = HashMap::default();
-        for (body, f, t) in &out {
-            let e = push.entry(*body).or_default();
-            e.0 += *f;
-            e.1 += *t;
-        }
-        // (Changed: by more than 1 % of itself plus 0.1 % of the body's
-        // weight, per stud for torques: resting contact jitter stays below.)
-        let changed = |now: Vec3, was: Vec3, floor: f32| (now - was).length() > 0.01 * now.length().max(was.length()) + floor;
-        let gravity = self.gravity;
-        let last = std::mem::take(&mut self.pushed_last);
-        for (body, (f, t)) in push {
-            if let Some(b) = self.world.bodies.get_mut(body) {
-                let floor = 1e-3 * b.mass() * gravity + 1e-3;
-                // A steady push doesn't keep its assembly awake: Studio lets a
-                // resting part with a BodyForce or BodyGyro sleep
-                // (checks/Place B-perf/sleep_probe.server.luau: 0 awake parts in
-                // Vinegar), while a push that is still changing (a
-                // BodyPosition closing on its goal, a gyro fighting a jiggle)
-                // keeps it awake. Waking on every push reset rapier's sleep
-                // timer each step, so no mover-held body ever slept. Mover
-                // property changes wake the body in `sync`.
-                let wake = last.get(&body).is_none_or(|(lf, lt)| changed(f, *lf, floor) || changed(t, *lt, floor));
-                b.add_force(rv(f), wake);
-                b.add_torque(rv(t), wake);
-                self.pushed_last.insert(body, (f, t));
-                self.pushed.insert(body);
             }
         }
     }
@@ -5421,9 +4370,9 @@ impl Physics {
         let sampler = voxels.sampler();
         let g = self.gravity;
         let rho_w = mech::WATER_DENSITY;
-        // StudioSolver adaptive level 4 steps at 4 * h (60 Hz); cap drag over
-        // dt_max so light/thin floating parts stay unconditionally stable.
-        let dt_max = (if self.studio.is_some() { 4.0 * h } else { h }).max(1.0 / 60.0);
+        // Drag is capped over a 60 Hz frame, so light/thin floating parts stay
+        // unconditionally stable.
+        let dt_max = h.max(1.0 / 60.0);
         // Viscous linear drag (1/s at neutral buoyancy) + quadratic form drag.
         const WATER_DRAG_LIN: f32 = 3.0;
         const WATER_DRAG_QUAD: f32 = 0.25;
@@ -5676,7 +4625,7 @@ impl Physics {
         let base_rho = self.air_density;
         let wind = self.global_wind;
         let has_wind = wind.length_squared() > 1e-8;
-        let dt_max = (if self.studio.is_some() { 4.0 * h } else { h }).max(1.0 / 60.0);
+        let dt_max = h.max(1.0 / 60.0);
 
         let mut pushes: Vec<(rp::RigidBodyHandle, Vec3, Vec3, bool)> = Vec::new();
         for asm in self.asms.values() {
@@ -5745,12 +4694,6 @@ impl Physics {
                 self.pushed.insert(body);
             }
             if wake {
-                if let Some(sv) = self.studio.as_mut() {
-                    let (idx, gen) = body.into_raw_parts();
-                    if let Some(p) = sv.bodies.persist.get_mut(idx as usize).filter(|p| p.live && p.generation == gen) {
-                        p.sleep.poked = true;
-                    }
-                }
             }
         }
     }
@@ -5782,14 +4725,12 @@ impl Physics {
                             self.note_unpredicted_before(r);
                         }
                         self.world.colliders.get_mut(collider).unwrap().set_position(want);
+                        self.stepping.moved.insert(collider, want);
                         self.broadphase_dirty = true;
                         if let Some(s) = &mut self.prediction_surfaces {
                             if s.eligible.contains(&r) {
                                 s.moving.entry(r).or_default();
                             }
-                        }
-                        if let Some(sv) = self.studio.as_mut() {
-                            sv.support_changed(collider);
                         }
                     }
                 }
@@ -5840,11 +4781,6 @@ impl Physics {
         self.asms.get(&id).map(|a| a.body)
     }
 
-    /// Harness (--solver-ticks RENGE_SOLVER_REPLAY).
-    pub fn harness_set_state(&mut self, r: Ref, xf: &Xform, v: Vec3, w: Vec3) {
-        self.restore_part_state(r, xf, v, w);
-    }
-
     /// Restore a loose assembly's recorded pose and motion without the
     /// normal document sync's teleport tolerance.
     pub fn restore_part_state(&mut self, r: Ref, xf: &Xform, v: Vec3, w: Vec3) {
@@ -5861,8 +4797,11 @@ impl Physics {
     /// Reset transient solver contact/joint warm-start and body sleep state
     /// on rollback so stale post-rollback impulses do not contaminate replayed ticks.
     pub fn reset_rollback_solver_state(&mut self) {
-        if let Some(sv) = self.studio.as_mut() {
-            sv.reset_rollback_state();
+        self.stepping.cold = true;
+        for a in self.asms.values() {
+            if let Some(b) = self.world.bodies.get_mut(a.body).filter(|b| b.is_dynamic()) {
+                b.wake_up(true);
+            }
         }
     }
 
@@ -5966,9 +4905,6 @@ impl Physics {
             }
         }
         if changed {
-            if let Some(sv) = self.studio.as_mut() {
-                sv.support_changed(collider);
-            }
         }
     }
 
@@ -5992,9 +4928,6 @@ impl Physics {
             if let Some(next) = motion(r).filter(|(v, w, com)| v.is_finite() && w.is_finite() && com.is_finite()) {
                 if *prior != next {
                     *prior = next;
-                    if let (Some(sv), Some(p)) = (&mut self.studio, self.parts.get(&r)) {
-                        sv.support_changed(p.collider);
-                    }
                 }
             }
             let keep = prior.0 != Vec3::ZERO || prior.1 != Vec3::ZERO;
@@ -6038,9 +4971,6 @@ impl Physics {
                                 .get(p.collider)
                                 .map_or(Vec3::ZERO, |c| gv(c.position().translation));
                             s.moving.insert(r, (v, Vec3::ZERO, com));
-                            if let Some(sv) = &mut self.studio {
-                                sv.support_changed(p.collider);
-                            }
                         }
                     }
                 }
@@ -6094,9 +5024,6 @@ impl Physics {
                     }
                     s.moving.insert(r, (v, w, com));
                     if wake {
-                        if let Some(sv) = &mut self.studio {
-                            sv.support_changed(collider);
-                        }
                     }
                 }
             }
@@ -6120,9 +5047,6 @@ impl Physics {
         } else {
             self.anchored_vel.insert(r, motion);
         }
-        if let (Some(sv), Some(c)) = (&mut self.studio, wake) {
-            sv.support_changed(c);
-        }
     }
 
     pub fn set_velocity(&mut self, r: Ref, v: Vec3) {
@@ -6134,13 +5058,7 @@ impl Physics {
         if let Some(body) = self.body_of(r) {
             if let Some(b) = self.world.bodies.get_mut(body) {
                 if b.is_dynamic() {
-                    let launch = v != Vec3::ZERO && gv(b.linvel()) == Vec3::ZERO;
                     b.set_linvel(rv(v), true);
-                    // SLEEP §7.2. Clearing Rapier's sleeping flag alone
-                    // misses a launch on the last tick of an idle history.
-                    if launch {
-                        self.reset_motion_history(body);
-                    }
                     return;
                 }
             }
@@ -6183,36 +5101,19 @@ impl Physics {
     /// the next peer's grant.
     pub fn hold_remote(&mut self, part: Ref, player: Ref) -> bool {
         let Some(body) = self.body_of(part) else { return false };
-        let Some(sv) = self.studio.as_mut() else { return false };
-        sv.remote.insert(body, player);
+        self.stepping.remote.insert(body, player);
         true
     }
 
     pub fn remote_held(&self, part: Ref, player: Ref) -> bool {
-        self.body_of(part).and_then(|body| self.studio.as_ref()?.remote.get(&body)) == Some(&player)
+        self.body_of(part).and_then(|body| self.stepping.remote.get(&body)) == Some(&player)
     }
 
     pub fn release_remote(&mut self, part: Ref, player: Ref) {
         let Some(body) = self.body_of(part) else { return };
-        if let Some(sv) = self.studio.as_mut() {
-            if sv.remote.get(&body) == Some(&player) {
-                sv.remote.remove(&body);
-                // Frozen ticks skip sleep history. A body already awake can
-                // return with the old idle countdown exhausted, so the usual
-                // property wake alone would let it sleep on its first solve.
-                self.reset_motion_history(body);
-                self.wake_part(part);
-            }
-        }
-    }
-
-    fn reset_motion_history(&mut self, body: rp::RigidBodyHandle) {
-        let Some(sv) = self.studio.as_mut() else { return };
-        let (idx, generation) = body.into_raw_parts();
-        if let Some(p) = sv.bodies.persist.get_mut(idx as usize).filter(|p| p.live && p.generation == generation) {
-            if let Some(b) = self.world.bodies.get(body) {
-                p.sleep.wake_reset(gv(b.linvel()), gv(b.angvel()));
-            }
+        if self.stepping.remote.get(&body) == Some(&player) {
+            self.stepping.remote.remove(&body);
+            self.wake_part(part);
         }
     }
 
@@ -6302,9 +5203,6 @@ impl Physics {
                 let old = gv(b.angvel());
                 let w = if add { old + w } else { w };
                 b.set_angvel(rv(w), true);
-                if old == Vec3::ZERO && w != Vec3::ZERO {
-                    self.reset_motion_history(body);
-                }
             }
         }
     }
@@ -6317,75 +5215,6 @@ impl Physics {
             return;
         }
         self.pending_explosion_impulses.push((r, linear, at, angular, 30));
-    }
-
-    /// RENGE_TICK_DUMP=FILE ( character
-    /// scenes in Play): once Workspace.StepLab holds a child named "Tick0", every
-    /// world tick appends `tick name` + the 18 columns of --solver-ticks for the
-    /// parts named in RENGE_TICK_TRACK (comma-separated, searched under
-    /// StepLab), positions relative to RENGE_TICK_ORIGIN (default 3000,500,3000).
-    /// Only the world that first sees Tick0 with a moving tracked part dumps.
-    fn dump_tick(&self, doc: &Document) {
-        use std::io::Write;
-        struct Dump {
-            out: std::io::BufWriter<std::fs::File>,
-            owner: usize,
-            start: u64,
-            names: Vec<String>,
-            origin: [f64; 3],
-        }
-        static DUMP: Mutex<Option<Dump>> = Mutex::new(None);
-        // (The server's world: the client's records `fresh` and holds only what
-        // is near its own bodies.)
-        if self.fresh.is_some() {
-            return;
-        }
-        let me = self as *const Self as usize;
-        let mut g = DUMP.lock().unwrap_or_else(|e| e.into_inner());
-        if g.as_ref().is_some_and(|d| d.owner != me) {
-            return;
-        }
-        let Some(ws) = doc.workspace() else { return };
-        let Some(lab) = doc.find_named(ws, "StepLab") else { return };
-        if g.is_none() {
-            if doc.find_named(lab, "Tick0").is_none() {
-                return;
-            }
-            let names: Vec<String> = std::env::var("RENGE_TICK_TRACK").unwrap_or_default().split(',').filter(|n| !n.is_empty()).map(String::from).collect();
-            let moving = names.iter().filter_map(|n| find_path(doc, lab, n)).any(|r| self.part_motion(r).is_some());
-            let Ok(f) = std::fs::File::create(std::env::var("RENGE_TICK_DUMP").unwrap_or_default()) else { return };
-            if !moving {
-                return;
-            }
-            let o: Vec<f64> = std::env::var("RENGE_TICK_ORIGIN").unwrap_or_else(|_| "3000,500,3000".into()).split(',').filter_map(|x| x.parse().ok()).collect();
-            let mut out = std::io::BufWriter::new(f);
-            writeln!(out, "# engine renge-play solver {} start step {}", crate::solver::kind().name(), self.steps).ok();
-            *g = Some(Dump { out, owner: me, start: self.steps, names, origin: [o[0], o[1], o[2]] });
-        }
-        let Some(d) = g.as_mut() else { return };
-        let t = self.steps - d.start;
-        for n in &d.names {
-            let Some(r) = find_path(doc, lab, n) else { continue };
-            let xf = match self.humanoid_part_xform(r) {
-                Some(x) => x,
-                None => {
-                    let Some(pb) = self.parts.get(&r) else { continue };
-                    let Some(b) = pb.asm.and_then(|a| self.asms.get(&a)).and_then(|a| self.world.bodies.get(a.body)) else { continue };
-                    xform(&(*b.position() * pb.local))
-                }
-            };
-            let (v, w) = self.part_motion(r).unwrap_or((Vec3::ZERO, Vec3::ZERO));
-            let m = xf.rot;
-            writeln!(
-                d.out,
-                "{t} {n} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e} {:.9e}",
-                xf.pos.x as f64 - d.origin[0], xf.pos.y as f64 - d.origin[1], xf.pos.z as f64 - d.origin[2],
-                m.x_axis.x, m.y_axis.x, m.z_axis.x, m.x_axis.y, m.y_axis.y, m.z_axis.y, m.x_axis.z, m.y_axis.z, m.z_axis.z,
-                v.x, v.y, v.z, w.x, w.y, w.z
-            )
-            .ok();
-        }
-        d.out.flush().ok();
     }
 
     /// The velocities of the body a part rides on: (centre-of-mass linear,
@@ -6530,26 +5359,10 @@ impl Physics {
         )
     }
 
-    /// Workspace.Gravity as it is now. Classic applies a script's change at
-    /// once (Place A sets 64 = the source game's 800 units/s² from Server/Main after Play has
-    /// started); read only at `new`, the change never reached the solver or
-    /// the Humanoid, which then fell at the place's 196.2.
-    /// Whether frames carry wall time (Play) rather than a fixed step: only then does the
-    /// environmental throttle adapt its level to the cost (throttle.rs).
-    pub fn set_realtime(&mut self, on: bool) {
-        self.realtime = on;
-    }
-
     /// Fixed simulation: every `step` / `start_frame` is a whole simulation
-    /// frame of exactly dt × PHYSICS_HZ world ticks (4 at 1/60 s), with
-    /// adaptive timestepping disabled (fixed 240 Hz, `max_level = 1`).
+    /// frame of exactly dt × PHYSICS_HZ world ticks (4 at 1/60 s).
     pub fn set_fixed_step(&mut self, on: bool) {
         self.fixed_step = on;
-        if on {
-            if let Some(sv) = self.studio.as_mut() {
-                sv.cfg.max_level = 1;
-            }
-        }
     }
 
     pub fn sync_gravity(&mut self, doc: &Document) {
@@ -6606,6 +5419,11 @@ impl Physics {
 
     fn register_collider(&mut self, handle: rp::ColliderHandle, part: Ref) {
         self.by_collider.insert(handle, part);
+        // Every peer solves its contacts in the order of the parts (a terrain
+        // chunk has its place already).
+        if let Some(c) = self.world.colliders.get_mut(handle).filter(|c| c.solve_order() == 0) {
+            c.set_solve_order(rbx_dom_weak::ref_order_u64(part));
+        }
         // Insert into the query broad phase immediately so floor raycasts see
         // newly added ground before the next world step (a map regen's fresh
         // ground unseen for a frame let the character fall).
@@ -6716,15 +5534,15 @@ impl Physics {
         if frame.stepped {
             if let Some(pool) = self.step_pool() {
                 let start = renge_core::time::Instant::now();
-                let sections = pool.install(|| self.measure_batch(Some(doc), &frame));
+                let sections = pool.install(|| self.measure_batch(false, &frame));
                 renge_core::bench::add("physics_join_wall", start.elapsed().as_secs_f64() * 1000.0, 1);
                 for (name, work, calls) in sections {
                     renge_core::bench::add(name, work, calls);
                 }
             } else {
                 with_inline_pool(|pool| match pool {
-                    Some(pool) => pool.install(|| self.advance_world(Some(doc), &frame)),
-                    None => self.advance_world(Some(doc), &frame),
+                    Some(pool) => pool.install(|| self.advance_world(&frame)),
+                    None => self.advance_world(&frame),
                 });
             }
         }
@@ -6736,7 +5554,7 @@ impl Physics {
     }
 
     /// Start a worker-owned step when all per-tick inputs are already held
-    /// by the solver. Legacy movers and tick dumps can read the live DOM.
+    /// by the solver. Legacy movers can read the live DOM.
     pub fn start_frame(
         mut self: Box<Self>,
         doc: &mut Document,
@@ -6745,7 +5563,7 @@ impl Physics {
         {
         static PIPELINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let enabled = *PIPELINE.get_or_init(|| std::env::var("RENGE_PHYSICS_PIPELINE").as_deref() != Ok("0"));
-        if !enabled || self.studio.is_none() || !self.hums.foreign.is_empty() || tick_dump_on() {
+        if !enabled {
             return Err(self);
         }
         // A networked client (`all_external`: it simulates its character and what
@@ -6758,49 +5576,33 @@ impl Physics {
         let Some(pool) = pool else { return Err(self) };
         let _solve = renge_core::bench::scope("physics_solve");
         let frame = self.prepare_frame(doc, dt);
-        self.hurry.store(false, std::sync::atomic::Ordering::Relaxed);
-        let hurry = self.hurry.clone();
-        self.progress.store(0, std::sync::atomic::Ordering::Relaxed);
-        let progress = self.progress.clone();
-        let mut planned = 0;
-        if frame.stepped {
-            let mut a = self.accum;
-            while planned < frame.max_steps && a > frame.due {
-                a -= frame.h;
-                planned += 1;
-            }
-        }
-        let (full_ms, hurried_ms) = (self.tick_full_ms, self.tick_hurried_ms);
         let (send, result) = std::sync::mpsc::sync_channel(1);
         pool.spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let sections = self.measure_batch(None, &frame);
+                let sections = self.measure_batch(true, &frame);
                 (self, frame, sections)
             }));
             let _ = send.send(result);
         });
-        Ok(PhysicsJob { result, hurry, progress, planned: planned as u32, full_ms, hurried_ms })
+        Ok(PhysicsJob { result })
         }
     }
 
-    fn measure_batch(&mut self, doc: Option<&Document>, frame: &PhysicsFrame) -> Vec<(&'static str, f64, u64)> {
+    /// One frame's steps, timed. `background`: they run beside the gameplay thread.
+    fn measure_batch(&mut self, background: bool, frame: &PhysicsFrame) -> Vec<(&'static str, f64, u64)> {
         let start = renge_core::time::Instant::now();
         let before = self.steps;
         {
             let _worker = renge_core::bench::scope("physics_solve_worker");
             if frame.stepped {
-                self.advance_world(doc, frame);
+                self.advance_world(frame);
             }
         }
         let ticks = self.steps - before;
-        if doc.is_none() {
+        if background {
             renge_core::bench::add("physics_batch_ticks", 0.0, ticks);
             if ticks >= frame.max_steps as u64 {
                 renge_core::bench::add("physics_batch_tick_cap", 0.0, 1);
-            }
-            if let Some(solver) = &self.studio {
-                renge_core::bench::add("physics_batch_awake", 0.0, u64::from(solver.stats.awake));
-                renge_core::bench::add("physics_batch_largest_island", 0.0, u64::from(solver.stats.largest_island));
             }
         }
         renge_core::bench::add("physics_batch_wall", start.elapsed().as_secs_f64() * 1000.0, 1);
@@ -6819,27 +5621,13 @@ impl Physics {
                 self.pending_vel.insert(r, (v, left - 1));
             }
         }
-        self.throttle.mode = doc
-            .workspace()
-            .and_then(|w| match doc.prop(w, "PhysicsEnvironmentalThrottle") {
-                Some(Variant::Enum(e)) => Some(crate::throttle::Mode::from_value(e.to_u32())),
-                _ => None,
-            })
-            .unwrap_or_default();
-        // Harness: RENGE_PHYSICS_ENV_THROTTLE=<enum value> overrides the property
-        // (it is not scriptable; 2 = Always measures Humanoid-only ticks).
-        static FORCE: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-        if let Some(v) = *FORCE.get_or_init(|| std::env::var("RENGE_PHYSICS_ENV_THROTTLE").ok().and_then(|v| v.parse().ok())) {
-            self.throttle.mode = crate::throttle::Mode::from_value(v);
-        }
         let h = 1.0 / step_rate().0;
         // Studio's cyclic executive caps this frame and remembers less
         // than four steps for the next. The worker and inline paths use
         // the same frame budget, including the opening fractional tick.
-        let mut max_steps = self.throttle.max_world_steps();
+        let mut max_steps = mech::MAX_PHYSICS_STEPS;
         let wanted = self.accum + dt.max(0.0);
         self.accum = wanted.min(h * (max_steps as f32 + mech::PHYSICS_CARRY_MAX_STEPS));
-        let mut owed = ((wanted - self.accum) * 60.0) as u32;
         if self.fixed_step {
             // A simulation frame is its whole ticks, no more and no fewer:
             // nothing carried in from the last frame, no partly covered
@@ -6848,14 +5636,11 @@ impl Physics {
             let ticks = (dt.max(0.0) / h).round() as usize;
             self.accum = ticks as f32 * h;
             max_steps = max_steps.max(ticks);
-            owed = 0;
         }
         let jsc = renge_core::bench::scope("ph_joints");
         // (Taken before apply_joints: what they name drops its kept reads.)
-        let joint_marks = self.studio.is_some().then(|| self.journal.take_joints(doc));
-        if let Some(marks) = &joint_marks {
-            self.joint_reads.forget(marks);
-        }
+        let joint_marks = self.journal.take_joints(doc);
+        self.joint_reads.forget(&joint_marks);
         {
             let _a = renge_core::bench::scope("pj_apply_joints");
             self.apply_joints(doc);
@@ -6886,10 +5671,8 @@ impl Physics {
             self.prune_ropes(doc);
         }
         {
-            let _c = renge_core::bench::scope("pj_studio_constraints");
-            if let Some(marks) = joint_marks {
-                self.studio_constraints(doc, marks);
-            }
+            let _c = renge_core::bench::scope("pj_read_constraints");
+            self.read_constraints(doc, joint_marks);
         }
         drop(jsc);
         // The world steps until it has caught up with the frame's time: a
@@ -6904,8 +5687,7 @@ impl Physics {
         let due = h * 1e-3;
         let stepped = self.accum > due;
         self.snapshot_controllers_and_sensors(doc);
-        self.hums.frame_start = true;
-        PhysicsFrame { doc_id: doc.id, journal_pos: doc.journal_end(), h, max_steps, due, stepped, owed, adaptive: self.realtime }
+        PhysicsFrame { doc_id: doc.id, journal_pos: doc.journal_end(), h, max_steps, due, stepped }
     }
 
     /// Publish the completed step on the main thread before post-simulation scripts.
@@ -6916,8 +5698,7 @@ impl Physics {
             // Stats.ContactsCount: collider pairs touching after the frame's
             // last step (read between frames; counting after every world
             // step only overwrote it).
-            let external = self.studio.as_ref().map_or(0, |sv| sv.external_touching());
-            renge_core::bench::perf::set_contacts(doc.id, self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()).count() + external);
+            renge_core::bench::perf::set_contacts(doc.id, self.world.narrow_phase.contact_pairs().filter(|p| p.has_any_active_contact()).count());
         }
         if !self.is_prediction() {
             self.mover_events(doc);
@@ -6983,7 +5764,6 @@ impl Physics {
                 .map(|a| a.body)
                 .collect()
         };
-        drop(touched);
         let mut same = 0u64;
         for a in self.asms.values_mut() {
             let Some(b) = self.world.bodies.get(a.body) else {
@@ -6997,39 +5777,8 @@ impl Physics {
                 continue;
             }
             let body_pose = *b.position();
-            let body_rot = Quat::from_xyzw(body_pose.rotation.x, body_pose.rotation.y, body_pose.rotation.z, body_pose.rotation.w);
-            // Between two solves of its level the assembly shows the pose that
-            // far along its last solve (Classic's interpolateAfterPhysics,
-            // solver `shown_pose`); the world steps on from the body's own.
-            let shown = self.studio.as_ref().and_then(|sv| sv.shown_pose(a.body, gv(body_pose.translation), body_rot));
-            // Studio solver with the kept matrix: the part CFrame is the body's own R
-            // (Studio copies it), not rapier's quaternion.
-            let kept = match shown {
-                Some((pos, rot)) => Some((Mat3::from_quat(rot), pos)),
-                None => self.studio.as_ref().and_then(|sv| sv.body_matrix(a.body, gv(body_pose.translation), body_rot)).map(|m| (m, gv(body_pose.translation))),
-            };
-            let (pub_t, pub_r, pub_m) = match kept {
-                Some((m, origin)) => (
-                    [origin.x.to_bits(), origin.y.to_bits(), origin.z.to_bits()],
-                    [0u32; 4],
-                    Some(m.to_cols_array().map(f32::to_bits)),
-                ),
-                None => (
-                    [
-                        body_pose.translation.x.to_bits(),
-                        body_pose.translation.y.to_bits(),
-                        body_pose.translation.z.to_bits(),
-                    ],
-                    [
-                        body_pose.rotation.x.to_bits(),
-                        body_pose.rotation.y.to_bits(),
-                        body_pose.rotation.z.to_bits(),
-                        body_pose.rotation.w.to_bits(),
-                    ],
-                    None,
-                ),
-            };
-            let pose_key: PublishedPose = (pub_t, pub_r, pub_m);
+            let (t, q) = (body_pose.translation, body_pose.rotation);
+            let pose_key: PublishedPose = ([t.x, t.y, t.z].map(f32::to_bits), [q.x, q.y, q.z, q.w].map(f32::to_bits));
             if a.last_published == Some(pose_key) {
                 same += a.parts.len() as u64;
                 continue;
@@ -7039,20 +5788,13 @@ impl Physics {
                 let Some(pb) = self.parts.get(r) else {
                     continue;
                 };
-                let xf = match kept {
-                    Some((m, origin)) => {
-                        let lr = Mat3::from_quat(Quat::from_xyzw(pb.local.rotation.x, pb.local.rotation.y, pb.local.rotation.z, pb.local.rotation.w));
-                        Xform { pos: m * gv(pb.local.translation) + origin, rot: if pb.local.rotation == rp::Rotation::IDENTITY { m } else { m * lr } }
-                    }
-                    None => xform(&(body_pose * pb.local)),
-                };
+                let xf = xform(&(body_pose * pb.local));
                 if xf.pos.y < self.fallen_height {
                     out.fallen.push(*r);
                     any_fallen = true;
                 }
-                // An awake assembly between its solve ticks (or held by the
-                // throttle) publishes the CFrame its parts already have: the
-                // value, the journal, and replication stay as they are.
+                // An awake assembly that didn't move publishes the CFrame its parts
+                // already have: the value, the journal, and replication stay as they are.
                 let changed = match doc.dom.get_by_ref_mut(*r) {
                     Some(inst) => {
                         let cf = xf.to_cframe();
@@ -7078,9 +5820,7 @@ impl Physics {
         }
         renge_core::bench::add("ph_publish_unchanged", 0.0, same);
         // Our own CFrame writes aren't news to us (even when concurrent edits
-        // landed during the async job: otherwise an adaptive body's
-        // interpolated shown_pose would be read back as a script teleport on
-        // the next sync).
+        // landed during the async job).
         if !out.moved.is_empty() {
             self.loose_motion += 1;
             if let doc::Marks::Some(rest) = self.journal.take_main(doc) {
@@ -7108,98 +5848,36 @@ impl Physics {
             if let Some(b) = self.world.bodies.get_mut(body) {
                 b.wake_up(true);
             }
-            if let Some(sv) = self.studio.as_mut() {
-                sv.property_wake(body);
-            }
         }
     }
 
-    fn advance_world(&mut self, doc: Option<&Document>, frame: &PhysicsFrame) {
+    fn advance_world(&mut self, frame: &PhysicsFrame) {
         let PhysicsFrame { doc_id, h, max_steps, due, .. } = *frame;
-        let studio = self.studio.is_some();
-        // A hurried job (`PhysicsJob::hurry`, real-time Play only) runs its remaining
-        // ticks as throttled ones: the Humanoid assemblies step against the environment
-        // held still. Unlike the throttle's frames the environment's ticks are owed, not
-        // lost: `catch_up_environment` steps them while no frame is waiting.
-        let can_hurry = studio && frame.adaptive && doc.is_none() && hurry_enabled();
-        if let Some(sv) = self.studio.as_mut().filter(|sv| sv.throttled && sv.throttle_exempt.is_empty()) {
-            sv.throttle_exempt = throttle_exempt_bodies(&self.hums, &self.controllers, &self.link, &self.parts, &self.asms, &sv.joints, &self.world.bodies);
-        }
-        let mut hurried_frames = 0u64;
-        // The environmental throttle decides per 60 Hz frame (a group of
-        // maxLevel ticks); an unthrottled frame's wall time feeds its level
-        // (its ticks may span two batches).
         let ticks_before = self.steps;
         self.update_stream_paused();
         // Direct anchors and filtered supports have no dynamic body. Their
         // poses and velocities can change between batches (sync or a script
-        // write), never in the substeps or the environment catch-up below.
-        if self.accum > due || self.env_owed != 0 {
-            if let Some(sv) = &mut self.studio {
-                sv.anchored_vel.clear();
-                if let Some(s) = &self.prediction_surfaces {
-                    for (r, &motion) in &s.moving {
-                        if let Some(p) = self.parts.get(r) {
-                            sv.anchored_vel.insert(p.collider, motion);
-                        }
-                    }
-                }
-                for (r, &(v, w)) in &self.anchored_vel {
-                    let Some(p) = self.parts.get(r).filter(|p| p.asm.is_none()) else { continue };
-                    if let Some(co) = self.world.colliders.get(p.collider) {
-                        sv.anchored_vel.insert(p.collider, (v, w, gv(co.position().translation)));
-                    }
-                }
-            }
+        // write), never in the substeps below.
+        if self.accum > due {
+            self.read_surfaces();
         }
-        for _ in 0..max_steps {
+        for n in 0..max_steps {
             if self.accum <= due {
                 break;
             }
-            let tick_start = renge_core::time::Instant::now();
-            if let Some(sv) = self.studio.as_mut() {
-                let hurried = can_hurry && self.hurry.load(std::sync::atomic::Ordering::Relaxed);
-                let was_throttled = sv.throttled;
-                if sv.ticks % 4 == 0 {
-                    let throttled = self.throttle.begin_frame();
-                    // The environment joins a frame only at its own phase 0 (no partial
-                    // frame owed) and sits out a hurried one.
-                    self.env_hurried = !throttled && (self.env_owed % 4 != 0 || hurried);
-                    if throttled || self.env_hurried {
-                        self.env_starved += 1;
-                    } else {
-                        self.env_starved = 0;
-                    }
-                    if self.env_hurried {
-                        self.throttle.cut();
-                        hurried_frames += 1;
-                    }
-                    sv.throttled = throttled || self.env_hurried;
-                } else if hurried && !sv.throttled {
-                    self.env_hurried = true;
-                    self.throttle.cut();
-                    sv.throttled = true;
-                    hurried_frames += 1;
-                }
-                if sv.throttled && (sv.ticks % 4 == 0 || !was_throttled) {
-                    sv.throttle_exempt = throttle_exempt_bodies(&self.hums, &self.controllers, &self.link, &self.parts, &self.asms, &sv.joints, &self.world.bodies);
-                }
-                if self.env_hurried {
-                    self.env_owed += 1;
-                    if self.env_owed > ENV_OWED_MAX {
-                        self.env_owed -= 4;
-                        renge_core::bench::add("physics_env_lost_ticks", 0.0, 4);
-                    }
-                }
+            if n > 0 && !self.stepping.moved.is_empty() {
+                self.stepping.glide(&mut self.world, n);
             }
             let msc = renge_core::bench::scope("ph_movers");
-            self.apply_movers(doc);
+            self.clear_pushes();
             self.apply_drags(doc_id);
             drop(msc);
             let rsc = renge_core::bench::scope("ph_ropes_springs");
-            if let Some(doc) = doc {
-                self.apply_ropes(doc, h);
-                self.apply_springs(doc, h);
+            self.drives.tick(&mut self.world, h, &mut self.pushed);
+            for &(body, f, t) in &self.drives.felt {
+                let e = self.hums.fext.entry(body).or_default();
+                e.0 += f;
+                e.1 += t;
             }
             drop(rsc);
             {
@@ -7214,113 +5892,52 @@ impl Physics {
             let wsc = renge_core::bench::scope("ph_world_step");
             self.world_step();
             drop(wsc);
-            self.track_velocity_constraints();
             self.accum -= h;
             self.steps += 1;
             renge_core::profiler::frame(renge_core::profiler::FrameKind::Physics);
             // simulated seconds per real second (1.0 = real time)
             renge_core::profiler::rate("physics sim rate", renge_core::profiler::Cat::Physics, renge_core::profiler::Unit::Ratio, h as f64);
-            if studio {
-                self.throttle.record_tick(tick_start.elapsed().as_secs_f32() * 1000.0);
-                let ms = tick_start.elapsed().as_secs_f64() * 1000.0;
-                if self.env_hurried {
-                    renge_core::bench::add("physics_hurried_tick", ms, 1);
-                    ema(&mut self.tick_hurried_ms, ms as f32);
-                } else if self.studio.as_ref().is_some_and(|sv| !sv.throttled) {
-                    ema(&mut self.tick_full_ms, ms as f32);
-                }
-                self.progress.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-            if !studio {
-                self.humanoid_solved();
-            }
-            if let Some(doc) = doc.filter(|_| tick_dump_on()) {
-                self.dump_tick(doc);
-            }
+            self.humanoid_solved();
+        }
+        if self.steps != ticks_before && !self.stepping.moved.is_empty() {
+            self.stepping.settle(&mut self.world);
+            self.broadphase_dirty = true;
         }
         if self.controllers.is_empty() && !self.sensors.is_empty() {
             self.update_sensors();
         }
         renge_core::bench::add("count: ph_ticks", (self.steps - ticks_before) as f64, 1);
-        if studio {
-            // Studio publishes moved poses after the frame's world steps.
-            self.humanoid_solved();
-            if frame.adaptive {
-                self.throttle.adapt(1000.0 / 60.0, frame.owed);
-            }
-            renge_core::bench::add("physics_throttle_pct", self.throttle.percent(), 1);
-            if hurried_frames > 0 {
-                renge_core::bench::add("physics_hurried_frames", 0.0, hurried_frames);
-            }
-            self.catch_up_environment(doc, doc_id, h);
-        }
     }
 
-    /// The environment's owed ticks (hurried frames, `advance_world`), oldest first, until
-    /// a frame wants the world (`PhysicsJob::hurry`). Each runs at the phase the
-    /// environment left off at, with the Humanoid assemblies and the client's stand-ins
-    /// held still: they are already at the newer time.
-    fn catch_up_environment(&mut self, doc: Option<&Document>, doc_id: u64, h: f32) {
-        if self.env_owed == 0 {
-            return;
-        }
-        if !catch_up_enabled() {
-            renge_core::bench::add("physics_env_lost_ticks", 0.0, u64::from(self.env_owed));
-            self.env_owed = 0;
-            return;
-        }
-        let Some(sv) = self.studio.as_mut() else { return };
-        let saved = std::mem::take(&mut sv.throttle_exempt);
-        let was_throttled = std::mem::replace(&mut sv.throttled, false);
-        sv.throttle_exempt = throttle_exempt_bodies(&self.hums, &self.controllers, &self.link, &self.parts, &self.asms, &sv.joints, &self.world.bodies);
-        sv.throttle_exempt.extend(self.link.proxy_bodies());
-        let mut ticks = 0u64;
-        let mut catchup_ms = 0.0f32;
-        // The floor: after ENV_STARVE_MAX frames without a tick the environment takes one
-        // frame's worth even when hurried.
-        let floor = if self.env_starved >= ENV_STARVE_MAX { 4 } else { 0 };
-        while self.env_owed > 0 && (ticks < floor || !self.hurry.load(std::sync::atomic::Ordering::Relaxed)) {
-            let tick_start = renge_core::time::Instant::now();
-            let phase = ((4 - self.env_owed % 4) % 4) as u8;
-            if let Some(sv) = self.studio.as_mut() {
-                sv.env_phase = Some(phase);
+    /// What moves on fixed colliders this frame (`Stepping::surfaces`).
+    fn read_surfaces(&mut self) {
+        let surfaces = &mut self.stepping.surfaces;
+        let before: Vec<rp::ColliderHandle> = surfaces.drain().map(|(c, _)| c).collect();
+        if let Some(s) = &self.prediction_surfaces {
+            for (r, &motion) in &s.moving {
+                if let Some(p) = self.parts.get(r) {
+                    surfaces.insert(p.collider, motion);
+                }
             }
-            {
-                let _m = renge_core::bench::scope("ph_movers");
-                self.apply_movers(doc);
-                self.apply_drags(doc_id);
-            }
-            if let Some(doc) = doc {
-                let _r = renge_core::bench::scope("ph_ropes_springs");
-                self.apply_ropes(doc, h);
-                self.apply_springs(doc, h);
-            }
-            self.apply_buoyancy(h);
-            self.apply_aerodynamics(h);
-            self.apply_vehicle_steering(h);
-            let wsc = renge_core::bench::scope("ph_world_step");
-            self.world_step();
-            drop(wsc);
-            self.track_velocity_constraints();
-            let tick_ms = tick_start.elapsed().as_secs_f32() * 1000.0;
-            catchup_ms += tick_ms;
-            ema(&mut self.tick_full_ms, tick_ms + self.tick_hurried_ms);
-            self.env_owed -= 1;
-            ticks += 1;
         }
-        if let Some(sv) = self.studio.as_mut() {
-            sv.env_phase = None;
-            sv.throttled = was_throttled;
-            sv.throttle_exempt = saved;
-        }
-        if ticks > 0 {
-            self.env_starved = 0;
-            let frame_est = (catchup_ms / ticks as f32 + self.tick_hurried_ms) * 4.0;
-            let frames = ((ticks + 3) / 4).max(1);
-            for _ in 0..frames {
-                self.throttle.record_full_frame(frame_est);
+        for (r, &(v, w)) in &self.anchored_vel {
+            let Some(p) = self.parts.get(r).filter(|p| p.asm.is_none()) else { continue };
+            if let Some(co) = self.world.colliders.get(p.collider) {
+                surfaces.insert(p.collider, (v, w, gv(co.position().translation)));
             }
-            renge_core::bench::add("physics_env_catchup_ticks", 0.0, ticks);
+        }
+        // Rapier asks the hook only about colliders that say so.
+        for c in before.into_iter().filter(|c| !surfaces.contains_key(c)) {
+            if let Some(co) = self.world.colliders.get_mut(c).filter(|co| !stepping::needs_mixing(co.user_data)) {
+                co.set_active_hooks(co.active_hooks() - rp::ActiveHooks::MODIFY_SOLVER_CONTACTS);
+            }
+        }
+        for &c in surfaces.keys() {
+            if self.world.colliders.get(c).is_some_and(|co| !co.active_hooks().contains(rp::ActiveHooks::MODIFY_SOLVER_CONTACTS)) {
+                if let Some(co) = self.world.colliders.get_mut(c) {
+                    co.set_active_hooks(co.active_hooks() | rp::ActiveHooks::MODIFY_SOLVER_CONTACTS);
+                }
+            }
         }
     }
 
@@ -7328,54 +5945,21 @@ impl Physics {
     /// islands or contact pairs to keep more than one worker busy.
     fn step_pool(&self) -> Option<&'static rapier3d::rayon::ThreadPool> {
         static ALL_SERIAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *ALL_SERIAL.get_or_init(|| std::env::var_os("RENGE_SOLVER_SERIAL").is_some()) {
+        if *ALL_SERIAL.get_or_init(|| std::env::var_os("RENGE_PHYSICS_SERIAL").is_some()) {
             return None;
         }
-        let parallel = match &self.studio {
-            Some(solver) => (solver.full_stats.awake >= 64 && solver.full_stats.islands >= 64)
-                || solver.full_stats.contact_pairs >= 256,
-            None => self.world.islands.active_bodies().count() > mech::PHYSICS_SERIAL_MAX_AWAKE,
-        };
+        let parallel = self.world.islands.active_bodies().count() > mech::PHYSICS_SERIAL_MAX_AWAKE;
         parallel.then(par_pool).flatten().filter(|pool| pool.current_num_threads() > 1)
     }
 
     fn world_step(&mut self) {
         let step = renge_core::bench::scope("ph_step_thread");
+        let cold = std::mem::take(&mut self.stepping.cold);
         let (world, collector) = (&mut self.world, &self.collector);
         // (Contacts across the network-ownership boundary: physics_humanoid.rs.)
-        let owner_hooks = hum_body::OwnerHooks(&self.hums.roles, self.gravity, &self.hums.mid, &self.link, &self.by_collider);
-        let hooks: &dyn rp::PhysicsHooks = if self.hums.by_model.is_empty() && self.link.is_empty() { &() } else { &owner_hooks };
-        if let Some(sv) = self.studio.as_mut() {
-            // RENGE_SOLVER=studio: rapier's collision detection, then
-            // src/solver for islands, rows, the solve and integration.
-            sv.joint_instances.clear();
-            for (r, l) in &self.live_joints {
-                sv.joint_instances.insert(l.handle(), *r);
-            }
-            let g = gv(world.gravity);
-            let ((), work) = renge_core::bench::measure(|| sv.step(world, g, hooks, collector));
-            if let Some(c) = self.census.as_ref() {
-                renge_core::bench::add(c.section(), work, 1);
-            }
-            for (name, cost) in sv.take_costs() {
-                renge_core::bench::add(name, cost, 1);
-            }
-        } else {
-            let ((), work) = renge_core::bench::measure(|| world.step_with_events(hooks, collector));
-            if let Some(c) = self.census.as_ref() {
-                renge_core::bench::add(c.section(), work, 1);
-            }
-        }
+        let owner_hooks = hum_body::OwnerHooks(&self.hums.roles, self.gravity, &self.hums.mid, &self.link, &self.by_collider, &self.stepping);
+        self.stepping.step(cold, world, &owner_hooks, collector);
         drop(step);
-        if let Some(c) = self.census.as_mut() {
-            // Under the Studio solver, awake = in that solver's last tick (sleep.rs state).
-            c.observe(&self.world, self.studio.as_ref().map(|sv| &sv.bodies));
-        }
-    }
-
-    /// The Studio solver's counts from its last tick (None under rapier).
-    pub fn studio_stats(&self) -> Option<crate::solver::StepStats> {
-        self.studio.as_ref().map(|s| s.stats)
     }
 
     fn snapshot_groups(&self) -> GroupSnapshot {
@@ -7426,9 +6010,6 @@ impl Physics {
                 if col.collision_groups() != g {
                     col.set_collision_groups(g);
                     self.broadphase_dirty = true;
-                    if let Some(sv) = self.studio.as_mut() {
-                        sv.support_changed(c);
-                    }
                 }
             }
         }
@@ -7758,12 +6339,7 @@ impl Physics {
     /// inside TargetRadius of its target, then hovers there.
     fn mover_events(&mut self, doc: &Document) {
         let mut reached = Vec::new();
-        let studio_reached: Vec<Ref> = self
-            .studio
-            .as_mut()
-            .map(|sv| sv.joints.reached_rockets.drain(..).collect())
-            .unwrap_or_default();
-        for r in studio_reached {
+        for r in std::mem::take(&mut self.drives.reached) {
             if matches!(live::rocket(r), Some(None)) {
                 let at = self
                     .movers
@@ -7776,14 +6352,14 @@ impl Physics {
             }
         }
         for m in self.movers.values() {
-            match m.law {
-                Law::BodyPosition { pos, .. } => {
+            match m.goal {
+                Goal::Place(pos) => {
                     let Some(at) = self.part_xform(doc, m.part).map(|x| x.pos) else { continue };
                     if live::bp_check(m.inst, pos, (at - pos).length() < 0.1) {
                         reached.push(m.inst);
                     }
                 }
-                Law::Rocket { target, offset, radius, .. } => {
+                Goal::Rocket { target, offset, radius } => {
                     let Some(Some(None)) = Some(live::rocket(m.inst)) else { continue };
                     let Some(at) = self.part_xform(doc, m.part).map(|x| x.pos) else { continue };
                     let goal = if target.is_some() {
@@ -7797,7 +6373,7 @@ impl Physics {
                         reached.push(m.inst);
                     }
                 }
-                _ => {}
+                Goal::None => {}
             }
         }
         live::push_reached(doc.id, reached);
@@ -7859,7 +6435,7 @@ impl Physics {
             live::overlay_prediction(doc_id, self);
             return;
         }
-        let mut st = live::Stats { throttle_pct: Some(self.throttle.percent()), ..Default::default() };
+        let mut st = live::Stats::default();
         for a in self.asms.values() {
             let Some(b) = self.world.bodies.get(a.body) else { continue };
             if !b.is_dynamic() {
@@ -8342,7 +6918,7 @@ impl Physics {
 
     /// Before each world step: updates sensors and applies `ControllerManager`
     /// forces/torques/impulses on every active `RootPart` assembly (both `HumBody`
-    /// and standard dynamic `Assembly` bodies, under both `StudioSolver` and Rapier).
+    /// and standard dynamic `Assembly` bodies).
     fn controller_forces(&mut self, h: f32) {
         if self.controllers.is_empty() {
             return;
@@ -8351,16 +6927,6 @@ impl Physics {
         for idx in 0..self.controllers.len() {
             let root_part = self.controllers[idx].root_part;
             let Some(body_handle) = self.body_of(root_part) else { continue };
-            let dt_step = if let Some(sv) = self.studio.as_mut() {
-                sv.set_level_request(body_handle, 3, 1);
-                let (lvl, own) = sv.next_solve(body_handle);
-                if !own {
-                    continue;
-                }
-                h * lvl as f32
-            } else {
-                h
-            };
             let Some(root_xf) = self.live_part_xform(root_part) else { continue };
             let Some(st) = self
                 .world
@@ -8406,7 +6972,7 @@ impl Physics {
                 &body_in,
                 ground.as_ref(),
                 climb.as_ref(),
-                dt_step,
+                h,
             );
             if cf.dv != Vec3::ZERO {
                 self.controllers[idx].impulse_applied = true;
@@ -8431,12 +6997,11 @@ impl Physics {
                 (cf.floor_reaction, ground.and_then(|g| g.sensed_part))
             {
                 if let Some(fb) = self.body_of(fp).filter(|fb| *fb != body_handle) {
-                    let due = self.studio.as_ref().is_none_or(|sv| sv.next_solve(fb).1);
                     if let Some(b) = self
                         .world
                         .bodies
                         .get_mut(fb)
-                        .filter(|b| b.is_dynamic() && due)
+                        .filter(|b| b.is_dynamic())
                     {
                         b.add_force_at_point(rv(f_react), rv(at), true);
                         self.pushed.insert(fb);
@@ -8470,8 +7035,6 @@ pub mod live {
     pub struct Stats {
         pub awake_assemblies: usize,
         pub awake_parts: usize,
-        /// workspace:GetPhysicsThrottling() (throttle.rs), 100 when unthrottled.
-        pub throttle_pct: Option<f64>,
         /// Part → (assembly angular velocity, assembly centre of mass).
         pub spin: HashMap<Ref, (Vec3, Vec3)>,
         /// ControllerPartSensor / BuoyancySensor → last physics reading.
@@ -8588,7 +7151,6 @@ pub mod live {
         let copy = Stats {
             awake_assemblies: st.awake_assemblies,
             awake_parts: st.awake_parts,
-            throttle_pct: st.throttle_pct,
             spin: st.spin.iter().filter_map(|(k, v)| s2c.get(k).map(|c| (*c, *v))).collect(),
             sensors,
         };
@@ -9588,7 +8150,7 @@ mod tests {
         let dt = 1.0 / 60.0;
 
         let frame = physics.prepare_frame(&mut doc, dt);
-        physics.advance_world(None, &frame);
+        physics.advance_world(&frame);
         assert_eq!(doc.prop(block, "CFrame"), before);
         physics.finish_frame(&mut doc, frame);
         sync.step(&mut sync_doc, dt);
@@ -9602,7 +8164,7 @@ mod tests {
         let block = doc.find_named(doc.workspace().unwrap(), "Block").unwrap();
         let dt = 1.0 / 60.0;
         let frame = physics.prepare_frame(&mut doc, dt);
-        physics.advance_world(None, &frame);
+        physics.advance_world(&frame);
 
         let edited = Variant::CFrame(Xform { pos: Vec3::Y * 200.0, rot: Mat3::IDENTITY }.to_cframe());
         doc.dom.get_by_ref_mut(block).unwrap().properties.insert(ustr("CFrame"), edited.clone());
@@ -9618,44 +8180,6 @@ mod tests {
         assert!((199.0..200.0).contains(&pos.y), "next frame continued from the edit: {pos}");
     }
 
-    /// Workspace.PhysicsEnvironmentalThrottle: a throttled 60 Hz frame holds every
-    /// assembly without a Humanoid still (Studio: plain parts gain 0.25 g per game
-    /// second at 25 %), a resting one stays at rest, and Disabled steps every frame.
-    #[test]
-    fn environmental_throttle_steps_one_frame_in_n() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return; // the legacy solver steps everything (no throttle)
-        }
-        let fall = |mode: u32| {
-            let (mut doc, mut physics) = hum_world(vec![
-                part("Block", Vec3::Y * 100.0, false),
-                part("Rest", Vec3::new(20.0, 1.0, 0.0), false),
-            ]);
-            let ws = doc.workspace().unwrap();
-            doc.dom.get_by_ref_mut(ws).unwrap().properties.insert(
-                ustr("PhysicsEnvironmentalThrottle"), Variant::Enum(rbx_dom_weak::types::Enum::from_u32(mode)),
-            );
-            let block = doc.find_named(ws, "Block").unwrap();
-            let rest = doc.find_named(ws, "Rest").unwrap();
-            for _ in 0..60 {
-                physics.sync(&mut doc);
-                physics.step(&mut doc, 1.0 / 60.0);
-            }
-            let y = |r| xform_of(&doc, r).unwrap().pos.y;
-            (100.0 - y(block), y(rest), physics.throttle.percent())
-        };
-        let (free, rest, pct) = fall(1);
-        assert_eq!(pct, 100.0);
-        // Skip4: frames 0, 4, 8 … step: a quarter of the second's motion.
-        let (skip4, rest4, pct4) = fall(4);
-        assert_eq!(pct4, 25.0);
-        let ratio = skip4 / free;
-        assert!((0.04..0.1).contains(&ratio), "Skip4 fell {skip4} vs {free} ({ratio})");
-        assert!((rest - 1.0).abs() < 0.05 && (rest4 - 1.0).abs() < 0.05, "resting block held: {rest} {rest4}");
-        let (always, _, _) = fall(2);
-        assert_eq!(always, 0.0, "Always: the environment never steps");
-    }
-
     /// Fixed simulation: a 1/60 s step is exactly four 240 Hz ticks, whatever
     /// the frames before it left over (a plain frame runs a partly covered
     /// tick early and the next one fewer).
@@ -9669,63 +8193,6 @@ mod tests {
             physics.step(&mut doc, 1.0 / 60.0);
             assert_eq!(physics.steps - before, 4);
         }
-    }
-
-    /// A hurried job (`PhysicsJob::hurry`) holds the environment still for the rest of its
-    /// frames and owes their ticks; the next unhurried job steps them after its own. Once
-    /// caught up, a falling block is where it is in a world that was never hurried.
-    #[test]
-    fn hurried_environment_is_caught_up_not_lost() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
-        let world = || {
-            let (doc, mut physics) = hum_world(vec![
-                part("Block", Vec3::Y * 100.0, false),
-                part("Rest", Vec3::new(20.0, 1.0, 0.0), false),
-            ]);
-            physics.set_realtime(true);
-            (doc, physics)
-        };
-        let batch_dt = |doc: &mut Document, physics: &mut Physics, hurry: bool, dt: f32| {
-            physics.hurry.store(hurry, std::sync::atomic::Ordering::Relaxed);
-            let frame = physics.prepare_frame(doc, dt);
-            physics.advance_world(None, &frame);
-            physics.finish_frame(doc, frame);
-        };
-        let batch = |doc: &mut Document, physics: &mut Physics, hurry: bool| batch_dt(doc, physics, hurry, 1.0 / 60.0);
-        let y = |doc: &Document, name: &str| xform_of(doc, doc.find_named(doc.workspace().unwrap(), name).unwrap()).unwrap().pos.y;
-        let (mut plain_doc, mut plain) = world();
-        let (mut doc, mut hurried) = world();
-        // Frame 1: hurried from its start, the block stays where it was.
-        batch(&mut plain_doc, &mut plain, false);
-        batch(&mut doc, &mut hurried, true);
-        assert_eq!(y(&doc, "Block"), 100.0, "a hurried frame holds the environment");
-        assert_eq!(hurried.env_owed, 4);
-        // Frame 2 unhurried: its own four ticks, then the four owed.
-        batch(&mut plain_doc, &mut plain, false);
-        batch(&mut doc, &mut hurried, false);
-        assert_eq!(hurried.env_owed, 0);
-        assert_eq!(hurried.steps, plain.steps, "the frames' own ticks");
-        let (a, b) = (y(&plain_doc, "Block"), y(&doc, "Block"));
-        assert!(a < 99.95 && a == b, "caught up: {b} vs never hurried {a}");
-        assert!((y(&doc, "Rest") - 1.0).abs() < 0.05);
-        // A hurry in the middle of a frame owes the rest of that frame.
-        let (mut doc, mut p) = world();
-        batch_dt(&mut doc, &mut p, false, 1.0 / 120.0);
-        assert_eq!(p.env_owed, 0);
-        batch_dt(&mut doc, &mut p, true, 1.0 / 120.0);
-        assert_eq!(p.env_owed, 2, "the frame's last two ticks");
-        // The next frame can't take the environment at phase 2: it sits out too, then
-        // all six are caught up.
-        batch(&mut doc, &mut p, false);
-        assert_eq!(p.env_owed, 0);
-        // Owed time is kept up to 1/15 s; older is lost.
-        let (mut doc, mut p) = world();
-        for _ in 0..10 {
-            batch(&mut doc, &mut p, true);
-        }
-        assert_eq!(p.env_owed, ENV_OWED_MAX);
     }
 
     /// A model welded to an anchored map (a regen's MakeJoints)
@@ -9887,9 +8354,6 @@ mod tests {
     #[test]
     fn character_in_a_rebuilt_world_stands_still() {
         use crate::humanoid::{Humanoid, StepIn};
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         let mut doc = Document::new_place();
         let ws = doc.workspace().unwrap();
         for name in ["SpawnLocation", "Baseplate"] {
@@ -10015,53 +8479,17 @@ mod tests {
     /// `World::updateStepsRequiredForCyclicExecutive`); the rest is dropped.
     #[test]
     fn physics_hitch_caps_ticks_and_retains_only_four_steps_of_debt() {
-        for (mode, cap) in [(1, 12), (4, 4)] {
-            let (mut doc, mut physics) = hum_world(vec![]);
-            let ws = doc.workspace().unwrap();
-            doc.set_prop_live(ws, ustr("PhysicsEnvironmentalThrottle"), Variant::Enum(rbx_dom_weak::types::Enum::from_u32(mode)));
-            let h = 1.0 / step_rate().0;
-            physics.step(&mut doc, 1.0);
-            assert_eq!(physics.steps, cap);
-            assert!(physics.accum < 4.0 * h);
-            physics.step(&mut doc, 1.0);
-            assert_eq!(physics.steps, 2 * cap);
-            physics.step(&mut doc, h);
-            assert_eq!(physics.steps, 2 * cap + cap.min(5));
-            physics.step(&mut doc, h);
-            assert_eq!(physics.steps, 2 * cap + 6);
-        }
-    }
-
-    #[test]
-    fn nextgen_free_flight_changes_stride_without_advancing_the_clock() {
-        let cube = part("Cube", Vec3::Y * 100.0, false)
-            .with_property("Size", Vector3::new(1.0, 1.0, 1.0));
-        let (mut doc, mut physics) = hum_world(vec![cube]);
-        physics.studio = Some(Box::new(crate::solver::StudioSolver::new(crate::solver::SolverKind::StudioNextGen)));
-        physics.reconcile(&doc);
-        let cube = doc.find_named(doc.workspace().unwrap(), "Cube").unwrap();
-        let body = physics.body_of(cube).unwrap();
-        physics.set_velocity(cube, Vec3::X * 15.0);
-        // One 60 Hz interval starts with four fine integrations, then the
-        // unforced cube advances a full frame on each coarse solve.
-        physics.step(&mut doc, DT);
-        assert_eq!(physics.studio.as_ref().unwrap().next_solve(body), (4, true));
-        let y = pos_of(&doc, cube).y;
-        physics.step(&mut doc, DT);
-        let vy = vel_of(&physics, cube).y;
-        assert_eq!(pos_of(&doc, cube).y, y + vy * DT);
-        assert_eq!(pos_of(&doc, cube).x, 0.5);
-        assert_eq!(physics.steps, 8);
-        // Force a higher rate with a speed change. There is still only
-        // one frame of horizontal travel even when gravity carries over.
-        physics.set_velocity(cube, Vec3::X * 240.0);
-        physics.step(&mut doc, DT);
-        assert_eq!(physics.studio.as_ref().unwrap().next_solve(body), (1, true));
-        let before = vel_of(&physics, cube).y;
-        physics.step(&mut doc, DT);
-        assert_eq!(physics.steps, 16);
-        assert_eq!(pos_of(&doc, cube).x, 8.5);
-        assert!((vel_of(&physics, cube).y - before * 2.75).abs() < 1e-5);
+        let (mut doc, mut physics) = hum_world(vec![]);
+        let h = 1.0 / step_rate().0;
+        physics.step(&mut doc, 1.0);
+        assert_eq!(physics.steps, 12);
+        assert!(physics.accum < 4.0 * h);
+        physics.step(&mut doc, 1.0);
+        assert_eq!(physics.steps, 24);
+        physics.step(&mut doc, h);
+        assert_eq!(physics.steps, 29);
+        physics.step(&mut doc, h);
+        assert_eq!(physics.steps, 30);
     }
 
     #[test]
@@ -10072,14 +8500,9 @@ mod tests {
             ustr("PhysicsSteppingMethod"), Variant::Enum(rbx_dom_weak::types::Enum::from_u32(1)),
         );
         physics.reconcile(&mut doc);
-        let block = doc.find_named(ws, "Block").unwrap();
-        let body = physics.body_of(block).unwrap();
         for frame in 1..=30 {
             physics.step(&mut doc, 1.0 / 60.0);
             assert_eq!(physics.steps, frame * 4);
-            if let Some(solver) = &physics.studio {
-                assert_eq!(solver.next_solve(body), (1, true));
-            }
         }
     }
 
@@ -10255,48 +8678,11 @@ mod tests {
         for ((step, cx, _, vx), plat_x) in free_samples.iter().zip([-17.0_f32, -14.0, -11.0, -8.0]) {
             let slip = plat_x - cx;
             assert!((slip - 1.40).abs() < 0.08, "unwelded frame {step}: slip={slip:.4}");
-            assert!((vx - 12.0).abs() < 0.05, "unwelded frame {step}: Vx={vx:.4}");
+            // (A quarter of a second in, it has only just caught up.)
+            let near = if *step == 15 { 0.1 } else { 0.05 };
+            assert!((vx - 12.0).abs() < near, "unwelded frame {step}: Vx={vx:.4}");
         }
         assert!((free_final - (-8.0)).abs() < 0.08, "unwelded C_FINAL: X={free_final:.4}");
-    }
-
-    /// A body the timestep arbiter solves every 2nd or 4th tick, moving at a
-    /// constant velocity, is drawn on a 144 Hz frame cadence (1.67 ticks a
-    /// frame) where the world's ticks put it, not where its last solve ended
-    /// (Classic's `World::interpolateAfterPhysics`): evenly spaced in time.
-    #[test]
-    fn adaptive_body_is_drawn_between_its_solves() {
-        let (mut doc, mut physics) = hum_world(vec![part("Block", Vec3::Y * 100.0, false)]);
-        if physics.studio.is_none() {
-            return;
-        }
-        let ws = doc.workspace().unwrap();
-        doc.set_prop_live(ws, ustr("Gravity"), Variant::Float32(0.0));
-        let block = doc.find_named(ws, "Block").unwrap();
-        let body = physics.body_of(block).unwrap();
-        let v = Vec3::new(8.0, 0.0, 0.0);
-        physics.set_velocity(block, v);
-        let h = 1.0 / step_rate().0;
-        let x = |doc: &Document| match doc.prop(block, "CFrame") {
-            Some(Variant::CFrame(cf)) => cf.position.x,
-            _ => panic!("no CFrame"),
-        };
-        // (half a second for the velocity to take and the arbiter to settle
-        // the level: a rise moves the body a tick ahead once)
-        for _ in 0..72 {
-            physics.step(&mut doc, 1.0 / 144.0);
-        }
-        let (x0, ticks0) = (x(&doc), physics.steps);
-        let mut between = 0;
-        for frame in 0..288 {
-            physics.step(&mut doc, 1.0 / 144.0);
-            let level = physics.studio.as_ref().unwrap().next_solve(body).0;
-            let ticks = physics.steps - ticks0;
-            between += usize::from(level > 1 && ticks % u64::from(level) != 0);
-            let want = x0 + v.x * h * ticks as f32;
-            assert!((x(&doc) - want).abs() < 2e-3, "frame {frame}: drawn at {} for tick {ticks} ({want}), level {level}", x(&doc));
-        }
-        assert!(between > 50, "the body was between two solves of a level above 1 on {between} frames");
     }
 
     /// A world with one big floor part (top at y = 0) and what else is given.
@@ -10354,21 +8740,17 @@ mod tests {
     }
 
     /// A rebuilt world (`reconcile`; a networked client's `make_all_external`)
-    /// hands out body handles from (0, 0) again, and the Studio solver's records
-    /// by handle start over with it. Before, the character's body, the first of
-    /// its new world, took the old world's first loose part's one-part mass record
-    /// (the solver integrated 1.68 or 89.7 where rapier and the Humanoid had 19.1),
-    /// and the Humanoid's force, sized for 19.1, swung it further every tick (vx
-    /// ±3.4 alternating, |ω| 4000 rad/s) until it fell through the floor. Here
+    /// hands out body handles from (0, 0) again, and whatever
+    /// is kept by handle must start over with it. Before, the character's body, the
+    /// first of its new world, took the old world's first loose part's mass, and the
+    /// Humanoid's force, sized for its own, swung it further every tick until it fell
+    /// through the floor. Here
     /// an R15 build with Massless limbs on a heavy HumanoidRootPart stands,
     /// with accessory Handles (Massless, CanCollide false) joined after its body
     /// was built: its root stays put and upright.
     #[test]
     fn networked_character_in_its_rebuilt_world_stands_still() {
         use crate::humanoid::{Humanoid, StepIn};
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         let mut doc = Document::new_place();
         let ws = doc.workspace().unwrap();
         for name in ["SpawnLocation", "Baseplate"] {
@@ -10464,9 +8846,6 @@ mod tests {
 
     #[test]
     fn network_ownership_host_script_launch_survives_idle_boundary() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         for age in 29..=31 {
             let mut doc = Document::new_place();
             let ws = doc.workspace().unwrap();
@@ -10492,9 +8871,6 @@ mod tests {
 
     #[test]
     fn network_ownership_wakes_with_guest_motion_after_an_idle_hold() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return; // This solver keeps the body hosted.
-        }
         // 30 frames gives 120 ticks, the end of the idle history.
         // Cover both sides of that boundary, including a sleeping host.
         for age in 29..=31 {
@@ -10800,56 +9176,6 @@ mod tests {
         assert!((held + 0.2 * g_t).abs() < 0.05 * g_t, "the balloon holds 0.8 of the weight: {held} vs {}", -0.2 * g_t);
     }
 
-    /// A throttled tick (Workspace.PhysicsEnvironmentalThrottle Always: the environment
-    /// never steps) still steps what a Humanoid's assembly is constrained to: a wheel on
-    /// a hinge to the falling character falls with it, its hinge holding, while a loose
-    /// block stays. Before, the wheel was held still with the environment while the
-    /// character fell away from it, and the stretched joint's kept impulses flung the
-    /// pair when it next stepped (a networked session: a seated driver's car, flung on a streamed
-    /// batch's slow frames).
-    #[test]
-    fn throttled_ticks_step_what_a_humanoid_is_constrained_to() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return; // the legacy solver steps everything (no throttle)
-        }
-        let mut doc = Document::new_place();
-        let ws = doc.workspace().unwrap();
-        for name in ["SpawnLocation", "Baseplate"] {
-            if let Some(r) = doc.find_named(ws, name) {
-                doc.dom.destroy(r);
-            }
-        }
-        doc.dom.get_by_ref_mut(ws).unwrap().properties.insert(
-            ustr("PhysicsEnvironmentalThrottle"),
-            Variant::Enum(rbx_dom_weak::types::Enum::from_u32(2)),
-        );
-        let model = doc.dom.insert(ws, InstanceBuilder::new("Model").with_name("Character"));
-        doc.dom.insert(model, InstanceBuilder::new("Humanoid"));
-        let root = doc.dom.insert(model, part("HumanoidRootPart", Vec3::new(0.0, 200.0, 0.0), false).with_property("Size", Vector3::new(2.0, 2.0, 1.0)));
-        doc.dom.insert(model, part("UpperTorso", Vec3::new(0.0, 201.0, 0.0), false).with_property("Size", Vector3::new(2.0, 1.6, 1.0)));
-        let wheel = doc.dom.insert(ws, part("Wheel", Vec3::new(4.0, 200.0, 0.0), false));
-        let at = |x: f32| CFrame::new(Vector3::new(x, 0.0, 0.0), CFrame::identity().orientation);
-        let axle = doc.dom.insert(root, InstanceBuilder::new("Attachment").with_property("CFrame", at(4.0)));
-        let hub = doc.dom.insert(wheel, InstanceBuilder::new("Attachment"));
-        doc.dom.insert(root, InstanceBuilder::new("HingeConstraint").with_property("Attachment0", axle).with_property("Attachment1", hub));
-        let block = doc.dom.insert(ws, part("Block", Vec3::new(40.0, 200.0, 0.0), false));
-        let parts: Vec<(Ref, Xform)> =
-            doc.dom.descendants_of(model).filter(|i| doc::is_a(&i.class, "BasePart")).filter_map(|i| Some((i.referent(), xform_of(&doc, i.referent())?))).collect();
-        let mut p = Physics::new(&mut doc);
-        p.skip.extend(parts.iter().map(|(r, _)| *r));
-        p.reconcile(&doc);
-        p.add_humanoid(&doc, model, root, &parts);
-        run(&mut p, &mut doc, 30);
-        let fell = 200.0 - p.humanoid_root(model).unwrap().0.pos.y;
-        let g_t = p.gravity * 0.5;
-        assert!(fell > 0.25 * g_t * 0.5, "the character falls: {fell}");
-        let wheel_at = pos_of(&doc, wheel);
-        let axle_at = p.humanoid_root(model).unwrap().0.pos + Vec3::new(4.0, 0.0, 0.0);
-        assert!(wheel_at.distance(axle_at) < 0.5, "the hinge holds the wheel at the axle: {wheel_at} vs {axle_at}");
-        assert!(vel_of(&p, wheel).length() < 1.5 * g_t, "no fling: {}", vel_of(&p, wheel));
-        assert_eq!(pos_of(&doc, block).y, 200.0, "the environment is held");
-    }
-
     /// A Plane LinearVelocity's walk (Place A's pmove) goes up a ramp at exactly
     /// its horizontal velocity, sideways part included: turned into the
     /// ramp's plane it came back slower with the sideways part grown, which
@@ -11024,7 +9350,7 @@ mod tests {
         let steps = p.steps;
         p.step(&mut d, DT);
         assert_eq!(p.steps - steps, 4);
-        let record = |p: &Physics| p.studio.as_ref().unwrap().anchored_vel.get(&collider).copied();
+        let record = |p: &Physics| p.stepping.surfaces.get(&collider).copied();
         assert_eq!(record(&p), Some((moving.0, moving.1, Vec3::Y * 10.)));
         assert_eq!(gv(p.world.colliders[collider].position().translation), Vec3::Y * 10.);
         assert_eq!(live::with_stats(d.id, |s| (s.awake_parts, s.spin[&floor].0)), Some((7, moving.1)));
@@ -11079,7 +9405,7 @@ mod tests {
             p.step(d, DT);
             for (r, expected) in [(a, Vec3::new(-2., 0., 4.5)), (b, Vec3::new(2., 0., 1.5))] {
                 let collider = p.parts[&r].collider;
-                let (lin, ang, center) = p.studio.as_ref().unwrap().anchored_vel[&collider];
+                let (lin, ang, center) = p.stepping.surfaces[&collider];
                 assert_eq!(center, com);
                 let pos = gv(p.world.colliders[collider].position().translation);
                 assert_eq!(lin + ang.cross(pos - center), expected);
@@ -11212,23 +9538,18 @@ mod tests {
         );
         p.set_fixed_step(true);
         run(&mut p, &mut doc, 10);
-        let sv = p.studio.as_ref().expect("studio solver");
-        assert!(!sv.contacts.slots.is_empty(), "expected active contact manifold before reset");
-
+        let body = p.body_of(box_ref).unwrap();
+        p.world.bodies.get_mut(body).unwrap().sleep();
         p.reset_rollback_solver_state();
-        let sv = p.studio.as_ref().expect("studio solver");
-        assert!(sv.contacts.slots.is_empty());
-        assert!(sv.contacts.map.is_empty());
-        assert_eq!(sv.contacts.list.len(), 0);
-        for persist in &sv.bodies.persist {
-            if persist.live {
-                assert_eq!(persist.f_solver, Vec3::ZERO);
-                assert_eq!(persist.t_solver, Vec3::ZERO);
-                assert!(persist.pose.is_none());
-                assert!(persist.span.is_none());
-                assert!(!persist.asleep);
-            }
-        }
+        assert!(!p.world.bodies[body].is_sleeping());
+        // Lifted off the floor, it falls as one that never lay there: what held it
+        // up before does not push it now.
+        let lift = p.world.bodies[body].position().translation + rp::Vector::Y * 0.01;
+        p.world.bodies.get_mut(body).unwrap().set_translation(lift, true);
+        p.world_step();
+        let v = p.world.bodies[body].linvel().y;
+        assert!((v + p.gravity / 240.0).abs() < 1e-3, "falls at {v}");
+        assert_eq!(p.world.integration_parameters.warmstart_coefficient, 1.0);
     }
 
     const DT: f32 = 1.0 / 60.0;
@@ -11836,17 +10157,11 @@ mod tests {
         let mut p = Physics::new(&mut doc);
         let mass = mech::PART_DENSITY * 8.0;
         doc.set_prop_live(vf, ustr("Force"), Variant::Vector3(Vector3::new(0.0, mass * p.gravity, 0.0)));
-        // The rider stands in for a seated character: a Humanoid's level request
-        // (slot 3) keeps its body awake.
+        // The rider stands in for a seated character, whose body is always awake.
         let keep_awake = |p: &mut Physics| {
             let rider = p.body_of(b).unwrap();
-            if let Some(st) = p.studio.as_mut() {
-                st.set_level_request(rider, 3, 1);
-            }
+            p.world.bodies.get_mut(rider).unwrap().wake_up(true);
         };
-        if p.studio.is_none() {
-            return;
-        }
         let mass_b = mech::PART_DENSITY * 8.0;
         doc.set_prop_live(vf, ustr("Force"), Variant::Vector3(Vector3::new(0.0, (mass + mass_b) * p.gravity, 0.0)));
         for _ in 0..240 {
@@ -12187,15 +10502,12 @@ mod tests {
         assert!(!p.terrain_chunks.contains_key(&[0, 0, 0]));
     }
 
-    /// Studio solver (SLEEP §7.2): a block asleep on an anchored plate falls when the plate is
+    /// A block asleep on an anchored plate falls when the plate is
     /// deleted, made CanCollide false, moved away, made thinner under it, or given a
     /// collision group that does not collide with the block's; and a plate moved into it
     /// wakes it. (rapier keeps its own behaviour: skipped there.)
     #[test]
     fn sleeping_block_wakes_when_its_support_changes() {
-        if crate::solver::kind() == crate::solver::SolverKind::Rapier {
-            return;
-        }
         let asleep = |p: &Physics, r: Ref| {
             let id = p.parts.get(&r).and_then(|pb| pb.asm).expect("dynamic");
             p.world.bodies.get(p.asms[&id].body).is_some_and(|b| b.is_sleeping())
@@ -12516,6 +10828,48 @@ mod tests {
             metal_y < 5.0,
             "metal cube should sink through water, got {metal_y}"
         );
+    }
+
+    /// A block asleep on the water falls once the water is drained, whether the rest of
+    /// the terrain stays or all of it goes.
+    #[test]
+    fn a_sleeping_block_falls_when_its_water_is_drained() {
+        for all in [false, true] {
+            let mut doc = Document::new_place();
+            let ws = doc.workspace().unwrap();
+            let wood = doc.dom.insert(
+                ws,
+                part("WoodBlock", Vec3::new(16.0, 60.6, 16.0), false)
+                    .with_property("Size", Vector3::new(4.0, 4.0, 4.0))
+                    .with_property("Material", rbx_dom_weak::types::Enum::from_u32(512)), // Wood
+            );
+            let grid = |water: bool, rock: bool| {
+                let mut v = terrain::Voxels::empty();
+                if water {
+                    for (x, y, z) in (0..8).flat_map(|x| (10..15).flat_map(move |y| (0..8).map(move |z| (x, y, z)))) {
+                        v.set([x, y, z], terrain::WATER, 1.0);
+                    }
+                }
+                if rock {
+                    v.set([128, 2, 2], terrain::material_index("Rock").unwrap(), 1.0);
+                }
+                v.encode()
+            };
+            let t = set_smooth_grid(&mut doc, grid(true, true).into());
+            let mut p = Physics::new(&mut doc);
+            run(&mut p, &mut doc, 120);
+            let floats = pos_of(&doc, wood).y;
+            assert!((floats - 60.6).abs() < 0.5, "floats at {floats}");
+            let body = p.body_of(wood).unwrap();
+            let b = p.world.bodies.get_mut(body).unwrap();
+            b.set_linvel(rp::Vector::ZERO, false);
+            b.set_angvel(rp::Vector::ZERO, false);
+            b.sleep();
+            doc.set_prop_live(t, ustr("SmoothGrid"), Variant::BinaryString(grid(false, !all).into()));
+            run(&mut p, &mut doc, 30);
+            let y = pos_of(&doc, wood).y;
+            assert!(y < floats - 5.0, "all {all}: still at {y}");
+        }
     }
 
     #[test]

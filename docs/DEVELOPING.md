@@ -246,6 +246,8 @@ Use `cargo check --workspace --all-targets` and `cargo test --workspace` to chec
 | `src/selftest.rs` | `--self-test` scripted input driver |
 | `crates/renge-engine/src/runtime.rs`, `crates/renge-engine/src/ltypes.rs` | Luau runtime: Instance API, signals, scheduler; Classic datatypes |
 | `crates/renge-player/src/play.rs`, `crates/renge-physics/src/physics.rs` | Play / Run / Stop, character, physics; `physics::move_humanoid` is the Humanoid controller (floor rays, hip spring, body box) |
+| `crates/renge-physics/src/stepping.rs`, `drives.rs`, `servos.rs` | the world's step on rapier (240 a second, bodies in the game's own order so every computer gets the same result), and the constraints: joints, motors, winches, springs, movers. `solver/` is the joint maths IKControl poses limbs with |
+| `crates/renge-player/src/play_network_drift_tests.rs` | a host and a client in one test, and how far apart their objects get; `cargo test --release -p renge-player drift_report -- --include-ignored --nocapture` prints the table |
 | `src/script_editor.rs` | script tabs: highlighting, line numbers, syntax check |
 | `crates/renge-engine/src/replicate.rs` | server → client copy and per-frame replication |
 | `crates/renge-core/src/character.rs`, `crates/renge-engine/src/player_model.rs`, `crates/renge-core/src/player_animate.luau` | the player: its mesh, bones and built-in animations (`assets/character`, made by `tools/character/build.py`), the Model it spawns as, and the script that animates it ([ANIMATION.md](ANIMATION.md)) |

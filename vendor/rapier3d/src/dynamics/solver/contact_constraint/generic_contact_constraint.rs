@@ -469,7 +469,10 @@ impl GenericContactConstraintBuilder {
                 // NOTE: `info.restitution_seed` is deliberately NOT part of
                 // the substep rhs (see the coulomb kernel); it is applied once, after all
                 // substeps, by `Self::apply_restitution`.
-                let rhs_wo_bias = dist.max(0.0) * inv_dt;
+                // (renge) A surface moving into the other body carries it at its own speed (a
+                // lift under a box), not only by the push out of the overlap it makes.
+                let carried = info.tangent_vel.dot(dir1_na).min(0.0);
+                let rhs_wo_bias = dist.max(0.0) * inv_dt + carried;
                 // No slop deadzone on the bias (see the coulomb kernel).
                 let rhs_bias = (erp_inv_dt * dist).clamp(-params.max_corrective_velocity(), 0.0);
                 let new_rhs = rhs_wo_bias + rhs_bias;

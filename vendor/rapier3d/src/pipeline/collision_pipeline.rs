@@ -39,10 +39,6 @@ pub struct CollisionPipeline {
     /// Collect collision-stage wall times for the last step.
     pub measure_stages: bool,
     stage_timers: [crate::counters::Timer; 3],
-    /// renge: contact recycling for this pipeline too (0 = off, upstream's
-    /// behaviour): a pair whose relative pose drifted less than this since its
-    /// last full update keeps its manifolds (see IntegrationParameters).
-    pub contact_recycle_distance: Real,
 }
 
 #[allow(dead_code)]
@@ -65,7 +61,6 @@ impl CollisionPipeline {
             processed_bodies: ModifiedRigidBodies::default(),
             measure_stages: false,
             stage_timers: Default::default(),
-            contact_recycle_distance: 0.0,
         }
     }
 
@@ -130,7 +125,7 @@ impl CollisionPipeline {
             prediction_distance,
             0.0,
             false,
-            self.contact_recycle_distance,
+            0.0,
             islands,
             bodies,
             colliders,

@@ -202,7 +202,8 @@ pub(super) fn process_pair(
                 );
                 // The solver arms and normal are frozen in world space while
                 // recycled, so each body's *absolute* rotation since the
-                // freeze must stay small too (bound: cos Δθ > 0.98).
+                // freeze must stay small too. (renge: 0.8°, not upstream's 11.5°, which let a
+                // box ten studs out on a turntable slide at a fifth of the deck's speed.)
                 let rot_cos =
                     crate::geometry::contact_pair::relative_rot_cos(&state.rot1, &co1.pos.rotation)
                         .min(crate::geometry::contact_pair::relative_rot_cos(
@@ -210,7 +211,7 @@ pub(super) fn process_pair(
                             &co2.pos.rotation,
                         ));
 
-                if drift <= state.max_drift && rot_cos > 0.98 {
+                if drift <= state.max_drift && rot_cos > 0.9999 {
                     // Recycling can't change the qualified-manifold count: only recompute
                     // a count-cleared hint (pair slept, or state was deserialized).
                     // SAFETY: each pair is processed at most once per update (disjoint slots).

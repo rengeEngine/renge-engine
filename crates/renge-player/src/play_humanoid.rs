@@ -698,9 +698,8 @@ impl Game {
     /// frame, every drawn frame showed the root one frame of camera turn behind,
     /// plus whatever the world steps turned it by, e.g. Freefall's air yaw toward
     /// a strafe: 0.13 rad a 60 Hz frame, probe T24_shiftlock_strafe_*).
-    /// RENGE_SOLVER=studio: called right after the client's RenderStepped /
-    /// PreRender (play.rs), with the Focus heading; the rapier path keeps the old
-    /// call at the start of the next frame with the view camera's look.
+    /// Called right after the client's RenderStepped / PreRender (play.rs), with
+    /// the Focus heading.
     pub(super) fn hum_face_camera(&mut self) {
         // (Server Authority: Classic's PlayerModule turns the rendered root
         // itself, `applyRenderedRotation`, and the server's root from the
@@ -747,19 +746,14 @@ impl Game {
             };
             yaw
         } else {
-            // (rapier path: the view camera's look, as before)
-            let look = if renge_physics::solver::kind() != renge_physics::solver::SolverKind::Rapier {
-                self.client_camera_heading().unwrap_or_else(|| self.cam.forward())
-            } else {
-                self.cam.forward()
-            };
+            let look = self.client_camera_heading().unwrap_or_else(|| self.cam.forward());
             if look.x.abs() + look.z.abs() < 1e-4 {
                 return;
             }
             renge_physics::humanoid::yaw_of_look(look)
         };
         let Some(s) = self.play.as_mut() else { return };
-        let Some((root_xf, _, _)) = s.physics.humanoid_root_shown(model) else { return };
+        let Some((root_xf, _, _)) = s.physics.humanoid_root(model) else { return };
         // Replication and the client render callbacks run after the body's
         // last step. Turn the newest script pose, using the same precedence
         // as the next physics step.
@@ -2824,7 +2818,7 @@ impl Game {
             ch.dynamic.hum = c.hum.clone();
         }
         // (As drawn: between two level-2 solves, part-way along the last one.)
-        let Some((mut root_xf, v, _w)) = s.physics.humanoid_root_shown(model) else { return };
+        let Some((mut root_xf, v, _w)) = s.physics.humanoid_root(model) else { return };
         // A script moved the root while the world stepped (a server Script or
         // LocalScript resumed between stepHumanoid and the publish, the
         // harness's --luau): its CFrame wins and the body goes there instead of
@@ -2981,7 +2975,7 @@ impl Game {
             return;
         };
         let doc_root = renge_render::scene::xform_of(&self.doc, root);
-        let Some((mut root_xf, v, _w)) = self.play.as_ref().and_then(|s| s.physics.humanoid_root_shown(model)) else {
+        let Some((mut root_xf, v, _w)) = self.play.as_ref().and_then(|s| s.physics.humanoid_root(model)) else {
             return;
         };
         let mut mid_tick_teleport: Option<Xform> = None;
@@ -5179,7 +5173,6 @@ mod script_moves_player_character_tests {
 
 #[cfg(test)]
 mod floor_material_tests {
-    use super::super::studio_path;
     use crate::game::Game;
     use renge_engine::runtime::Side;
 
@@ -5267,7 +5260,7 @@ mod floor_material_tests {
 
     #[test]
     fn floor_material_client_only_floor_samples_independently_on_server() {
-        if !studio_path() || renge_physics::physics::client_link::off() {
+        if renge_physics::physics::client_link::off() {
             return;
         }
         let (mut game, ctx) = start_grounded();
@@ -5354,7 +5347,7 @@ mod floor_material_tests {
 
     #[test]
     fn floor_material_client_nocollide_upper_floor_preserves_server_sampling() {
-        if !studio_path() || renge_physics::physics::client_link::off() {
+        if renge_physics::physics::client_link::off() {
             return;
         }
         let (mut game, ctx) = start_grounded();

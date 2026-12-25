@@ -598,10 +598,10 @@ impl WeakDom {
 
     /// renge: fast leaf insertion for `Instance.new(class)` with pre-interned `class`
     /// and empty properties/children — avoids `InstanceBuilder`, `UstrMap`→`PropMap`
-    /// conversion, `UniqueId` checks, and per-call ChaCha12 RNG (`Ref::new()`).
+    /// conversion and `UniqueId` checks.
     #[inline]
     pub fn insert_leaf(&mut self, parent_ref: Ref, class: crate::Ustr, name: String) -> Ref {
-        let referent = next_fast_ref();
+        let referent = crate::new_ref();
         let inner = self.inner_mut();
         inner.props_shared_dirty = true;
         let child_index = if parent_ref.is_some() {
@@ -1645,31 +1645,6 @@ mod test {
         assert_eq!(dom.len(), 5);
         assert!(dom.get_by_ref(orphan).is_some());
     }
-}
-
-#[inline]
-fn next_fast_ref() -> Ref {
-    thread_local! {
-        static FAST_REF_STATE: std::cell::Cell<(u64, u64)> = std::cell::Cell::new((0, 0));
-    }
-    FAST_REF_STATE.with(|c| {
-        let (mut hi, mut lo) = c.get();
-        if hi == 0 {
-            // Seed per-thread high 64 bits once from Ref::new() so refs stay
-            // globally collision-free across threads, DOMs, and loaded files.
-            let seed = Ref::new();
-            let bits: u128 = unsafe { std::mem::transmute(seed) };
-            hi = ((bits >> 64) as u64) | 1;
-            lo = 1;
-        } else {
-            lo = lo.wrapping_add(1);
-            if lo == 0 {
-                hi = hi.wrapping_add(1).max(1);
-            }
-        }
-        c.set((hi, lo));
-        Ref::some(((hi as u128) << 64) | (lo as u128))
-    })
 }
 
 /// Refreshes `child_index` hints for a small parent (`<= 20` children) after a

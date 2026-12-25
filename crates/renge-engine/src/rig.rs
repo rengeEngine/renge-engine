@@ -3293,7 +3293,7 @@ pub fn upgrade_rig(dom: &mut rbx_dom_weak::WeakDom, model: Ref) -> usize {
 /// The NoCollisionConstraints Studio's R15 avatar build puts beside the upgraded joints
 /// (read from Studio-11-13, CreateHumanoidModelFromDescription(default, R15)):
 /// `Part0/<Part1>NoCollision`, Part0 = its parent, all Enabled. They decide which body
-/// parts of a dead character push each other apart (solver/CHAR-NOTES, T14): the root
+/// parts of a dead character push each other apart: the root
 /// part never collides with the UpperTorso or the Head it overlaps.
 pub const R15_NO_COLLISIONS: [(&str, &str); 19] = [
     ("LeftUpperArm", "LeftHand"),

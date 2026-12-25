@@ -364,7 +364,7 @@ pub struct PlayPeer {
     pub movers: Vec<renge_physics::physics::ClientMoverSpec>,
     /// Active `VehicleSeat` driving input `(wire_seat_ref, throttle_float, steer_float)`.
     pub vehicle_input: Option<(Ref, f32, f32)>,
-    /// Latest `ClientLinkSync` snapshot from the guest (Studio solver path).
+    /// Latest `ClientLinkSync` snapshot from the guest.
     pub client_link: Option<renge_physics::physics::ClientLinkSync>,
     pub client_link_dirty: bool,
     pub inputs: std::collections::VecDeque<crate::input_stream::InputFrame>,

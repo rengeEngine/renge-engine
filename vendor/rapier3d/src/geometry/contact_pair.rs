@@ -278,12 +278,17 @@ pub struct RigidPairContacts {
     /// start/stop; `SOLVER_COLOR_UNCOLORED` inactive, `SOLVER_COLOR_OVERFLOW` no free color.
     #[cfg_attr(feature = "serde-serialize", serde(default = "default_solver_color"))]
     pub(crate) solver_color: u8,
-    /// The body mask slots on which this pair's color bit is set (u32::MAX = none).
+    /// The body mask slots on which this pair's color bit is set (u32::MAX = none; an
+    /// overflow pair's bodies have no bit).
     #[cfg_attr(
         feature = "serde-serialize",
         serde(default = "default_solver_color_bodies")
     )]
     pub(crate) solver_color_bodies: [u32; 2],
+    /// (renge) The colliders' `(solve_order, handle)`, smallest first: where this pair
+    /// comes when colors are given out.
+    #[cfg_attr(feature = "serde-serialize", serde(default))]
+    pub(crate) solve_order: [(u64, u32); 2],
     pub(crate) workspace: Option<ContactManifoldsWorkspace>,
     /// State cached at the last full narrow-phase update, allowing the update to be
     /// skipped ("recycled") while the colliders' relative pose stays within
@@ -312,6 +317,7 @@ impl RigidPairContacts {
             solver_clusters_prev: Vec::new(),
             solver_color: SOLVER_COLOR_UNCOLORED,
             solver_color_bodies: [u32::MAX; 2],
+            solve_order: [(0, 0); 2],
             workspace: None,
             recycle_state: None,
             soft: None,
@@ -366,7 +372,7 @@ pub(crate) struct ContactRecycleState {
     pub pos12: Pose,
     /// World rotation of the first collider at the last full update. The frozen world-space anchors
     /// ([`ContactData::solver_dp1`]) mean recycling must also bound each body's *absolute* rotation:
-    /// rotating rigidly together keeps the relative pose but invalidates world-frozen arms (bound: `cos Δθ > 0.98`, ~11.5°).
+    /// rotating rigidly together keeps the relative pose but invalidates world-frozen arms (bound: `cos Δθ > 0.9999`, ~0.8°).
     pub rot1: crate::math::Rotation,
     /// World rotation of the second collider at the last full update.
     pub rot2: crate::math::Rotation,

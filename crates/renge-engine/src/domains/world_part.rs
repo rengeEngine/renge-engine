@@ -2582,14 +2582,9 @@ pub fn call(lua: &Lua, name: &str, this: Ref, class: &str, args: &MultiValue) ->
                 .unwrap_or(0);
             one(Value::Number(n as f64))
         }
-        // The environmental throttle's stepped share (renge-physics throttle.rs).
+        // (Every body steps every frame: nothing is throttled.)
         "GetPhysicsThrottling" if class == "Workspace" => {
-            let pct = world(lua)
-                .ok()
-                .and_then(|w| renge_physics::physics::live::with_stats(w.d().id, |s| s.throttle_pct))
-                .flatten()
-                .unwrap_or(100.0);
-            one(Value::Number(pct))
+            one(Value::Number(100.0))
         }
         "PGSIsEnabled" if class == "Workspace" => one(Value::Boolean(true)),
         "JoinToOutsiders" if class == "Workspace" => join_outsiders(lua, args),

@@ -498,6 +498,9 @@ pub const PART_ELASTICITY: f32 = 0.5; // Plastic
 pub const PHYSICS_HZ: f32 = 240.0; // fixed world step rate = Studio's: one world step is 1/240 s (Studio returns ); the Humanoid controller's gains assume it
 pub const STUDIO_PHYSICS_HZ: f32 = 240.0; // Studio's physics step rate; a character in the air moves by its velocity before gravity each step (tools/fidelity jumpApex: 7.269 at JumpPower 50 = 53²/2g + 53/480)
 pub const PHYSICS_SUBSTEPS: usize = 1; // rapier solver iterations per 1/240 s world step (SPEC §4.1.4: 1–2; perf measured in)
+pub const PHYSICS_SETTLE_PASSES: usize = 2; // times a world step goes over its contacts and joints again without the push out of overlap; with one, a box landing flat was left turning at 2 rad/s and hopped
+pub const ANIMATION_SPRING_HZ: f32 = 60.0; // AnimationConstraint (IsKinematic off): its spring's frequency at strength 1
+pub const ROTATE_P_STEP: f32 = 0.01; // legacy RotateP: radians a world step toward its angle
 pub const FALLEN_PARTS_HEIGHT: f32 = -500.0; // Workspace.FallenPartsDestroyHeight default
 
 // Character (Play)

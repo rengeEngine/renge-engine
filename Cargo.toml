@@ -191,11 +191,10 @@ rbx_dom_weak = { path = "vendor/rbx_dom_weak" }
 rbx_binary = { path = "vendor/rbx_binary" }
 # rbx_xml 3.0.1 + the engine's own outermost tag (marked renge).
 rbx_xml = { path = "vendor/rbx_xml" }
-# rapier3d 0.36.1 + CollisionPipeline::contact_recycle_distance (marked
-# renge): the Studio solver port (the default; src/solver) runs
-# rapier's collision detection alone and needs its contact recycling to cost
-# what the narrow phase costs inside rapier's own pipeline
-# ( "The switch").
+# rapier3d 0.36.1 (marked renge): a surface that moves drags what lies on it, and
+# contacts and joints are solved in the order the game gives (`solve_order`,
+# `user_data`), not the order they were made in, so that a host and its clients
+# step the same bodies to the same places.
 rapier3d = { path = "vendor/rapier3d" }
 # winit 0.30.13 patched (marked renge): WindowExtWayland::set_max_frame_callbacks_in_flight
 # (src/platform_impl/linux/wayland/window/state.rs): a Wayland window may

@@ -3582,7 +3582,7 @@ impl Guest {
             // client-local & client-modified parts inside ClientSim.
             if client_owned_active {
                 self.last_link_sync = None;
-            } else if run_link_sync && studio_path() && !renge_physics::physics::client_link::off() {
+            } else if run_link_sync && !renge_physics::physics::client_link::off() {
                 let sync = {
                     let _s = renge_core::bench::scope("guest_client_link_sync");
                     self.collect_client_link_sync(game, char_root)
@@ -4985,19 +4985,30 @@ mod animation_tests {
 }
 
 #[cfg(test)]
+#[path = "play_network_drift_tests.rs"]
+mod drift_tests;
+
+#[cfg(test)]
 mod parallel_solo_parity_tests {
     use super::*;
     use rbx_dom_weak::types::{CFrame, Vector3};
 
-    struct LocalSoloPair {
-        host: Game,
-        peers: Vec<Peer>,
-        guest_game: Game,
-        guest: Guest,
+    pub(super) struct LocalSoloPair {
+        pub(super) host: Game,
+        pub(super) peers: Vec<Peer>,
+        pub(super) guest_game: Game,
+        pub(super) guest: Guest,
     }
 
     impl LocalSoloPair {
-        fn new(setup_place: impl FnOnce(&mut Document)) -> Self {
+        pub(super) fn new(setup_place: impl FnOnce(&mut Document)) -> Self {
+            Self::with_link(setup_place, local_pair())
+        }
+
+        pub(super) fn with_link(
+            setup_place: impl FnOnce(&mut Document),
+            (peer_link, guest_link): (PeerLink, GuestLink),
+        ) -> Self {
             let mut host = Game::new(None);
             host.fixed_dt = Some(1.0 / 60.0);
             host.keep_game_settings = false;
@@ -5016,7 +5027,6 @@ mod parallel_solo_parity_tests {
             );
             setup_place(&mut host.doc);
             host.start_play_solo_hosted(RunMode::Play, &mut (), false, None);
-            let (peer_link, guest_link) = local_pair();
             let slot = host.add_play_slot(&mut (), true).expect("solo hosted slot");
             // As `spawn_play_worker_common` does: the server worker shows the Server.
             host.server_front();
@@ -5034,18 +5044,24 @@ mod parallel_solo_parity_tests {
             Self { host, peers, guest_game, guest }
         }
 
-        fn step(&mut self, kb: &PlayKeyboard) {
+        pub(super) fn step(&mut self, kb: &PlayKeyboard) {
+            self.step_with(kb, || {});
+        }
+
+        /// `sent` runs between the host's frame and the guest's.
+        pub(super) fn step_with(&mut self, kb: &PlayKeyboard, sent: impl FnOnce()) {
             let dt = 1.0 / 60.0;
             receive_local_peers(&mut self.host, &mut self.peers, &mut ());
             self.host.step_play(dt, &mut (), &PlayKeyboard::unfocused(), false);
             publish_local_peers(&mut self.host, &mut self.peers, &mut ());
+            sent();
             let _ = self
                 .guest
                 .tick_with_keyboard(&mut self.guest_game, &mut (), kb, dt, true)
                 .expect("guest tick");
         }
 
-        fn wait_character(&mut self) {
+        pub(super) fn wait_character(&mut self) {
             let kb = PlayKeyboard::unfocused();
             for _ in 0..120 {
                 self.step(&kb);
@@ -5313,7 +5329,7 @@ mod parallel_solo_parity_tests {
 
     #[test]
     fn parallel_solo_client_link_local_floor_supports_character() {
-        if !studio_path() || renge_physics::physics::client_link::off() {
+        if renge_physics::physics::client_link::off() {
             return;
         }
         let mut pair = LocalSoloPair::new(|_| {});
@@ -5351,7 +5367,7 @@ mod parallel_solo_parity_tests {
 
     #[test]
     fn parallel_solo_floor_material_client_only_and_local_override() {
-        if !studio_path() || renge_physics::physics::client_link::off() {
+        if renge_physics::physics::client_link::off() {
             return;
         }
         let mut pair = LocalSoloPair::new(|_| {});
@@ -5709,7 +5725,7 @@ mod parallel_solo_parity_tests {
 
     #[test]
     fn parallel_solo_client_sensor_does_not_leak_to_server_touched() {
-        if !studio_path() || renge_physics::physics::client_link::off() {
+        if renge_physics::physics::client_link::off() {
             return;
         }
         let mut pair = LocalSoloPair::new(|doc| {

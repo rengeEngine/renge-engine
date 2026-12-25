@@ -21,7 +21,7 @@ use crate::dynamics::FrictionModel;
 use super::sync::StageSync;
 use super::worker::run_worker;
 use super::{
-    CHUNK_BATCH, ChunkSegment, GroupLayout, LAYOUT_REF_WORKERS, SharedCtx, StagedIslandSolver,
+    ChunkSegment, GroupLayout, SharedCtx, StagedIslandSolver,
 };
 
 impl StagedIslandSolver {
@@ -303,10 +303,8 @@ impl StagedIslandSolver {
         let set = &mut self.contact_constraints;
 
         // Build the SIMD chunk layout, group-major then color by color, straight from the
-        // persistent buckets. Colors too small to distribute across workers merge into a
-        // per-group serial "overflow" tail. The threshold is calibrated for
-        // [`LAYOUT_REF_WORKERS`], NOT the pool size (see that constant's docs).
-        let min_color_chunks = CHUNK_BATCH * LAYOUT_REF_WORKERS / 2;
+        // persistent buckets. (renge) Upstream solved the small colors after the large ones;
+        // how many contacts a color has in the whole world then decided the order here.
         self.chunk_segments.clear();
         self.overflow_chunk_refs.clear();
         self.grouped_chunk_refs.clear();
@@ -333,9 +331,7 @@ impl StagedIslandSolver {
             // Single group (the common case): the historical zero-copy layout,
             // slicing the persistent buckets directly.
             for (color, refs) in graph.buckets() {
-                if (color as usize) < NUM_COLORS - 1
-                    && refs.len().div_ceil(SIMD_WIDTH) >= min_color_chunks
-                {
+                if (color as usize) < NUM_COLORS - 1 {
                     let range_start = next_chunk;
                     push_segment(&mut self.chunk_segments, &mut next_chunk, refs);
                     self.color_ranges.push((color, range_start..next_chunk));
@@ -343,50 +339,25 @@ impl StagedIslandSolver {
             }
 
             let overflow_start = next_chunk;
-            // The overflow grouper's output lands in `overflow_chunk_refs`; its segments are
-            // created only once the vec stops growing (they hold raw pointers into it). The
-            // overflow color sorts last, so deferring them preserves the global chunk order.
-            let mut overflow_grouped_len = 0usize;
             for (color, refs) in graph.buckets() {
-                let is_overflow_color = (color as usize) == NUM_COLORS - 1;
-                if is_overflow_color {
+                if (color as usize) == NUM_COLORS - 1 {
                     // Overflow color: uncolorable pairs / 2nd+ manifolds of a pair CAN share both
                     // bodies; linear chunking would alias a dynamic body across SIMD lanes and the
-                    // last-writer-wins scatter would drop an impulse. Body-mask grouping keeps each
-                    // chunk's lanes disjoint (ungroupable => 1-lane chunks); worker 0 solves serially.
-                    self.overflow_workspace.clear();
-                    self.overflow_workspace.extend_from_slice(refs);
-                    set.interaction_groups.clear_groups();
-                    set.interaction_groups.group_manifold_refs(
-                        island_bodies.len(),
-                        store,
-                        &self.overflow_workspace,
-                    );
+                    // last-writer-wins scatter would drop an impulse. So it goes level by level,
+                    // each body-disjoint; worker 0 solves them serially.
+                    set.interaction_groups.group_manifold_refs(store, refs);
                     self.overflow_chunk_refs
-                        .extend_from_slice(&set.interaction_groups.simd_ref_interactions);
-                    overflow_grouped_len = self.overflow_chunk_refs.len();
-                    self.overflow_chunk_refs
-                        .extend_from_slice(&set.interaction_groups.nongrouped_ref_interactions);
-                } else if refs.len().div_ceil(SIMD_WIDTH) < min_color_chunks {
-                    // A real color too small to parallelize: body-disjoint already.
-                    push_segment(&mut self.chunk_segments, &mut next_chunk, refs);
+                        .extend_from_slice(&set.interaction_groups.refs);
                 }
             }
-            // The overflow segments: the grouped prefix is a multiple of SIMD_WIDTH
-            // (whole body-disjoint chunks); each ungroupable ref is its own 1-lane
-            // chunk, so it gets its own single-ref segment.
-            debug_assert_eq!(overflow_grouped_len % SIMD_WIDTH, 0);
-            push_segment(
-                &mut self.chunk_segments,
-                &mut next_chunk,
-                &self.overflow_chunk_refs[..overflow_grouped_len],
-            );
-            for i in overflow_grouped_len..self.overflow_chunk_refs.len() {
-                push_segment(
-                    &mut self.chunk_segments,
-                    &mut next_chunk,
-                    &self.overflow_chunk_refs[i..i + 1],
-                );
+            if !self.overflow_chunk_refs.is_empty() {
+                for level in &set.interaction_groups.level_ranges {
+                    push_segment(
+                        &mut self.chunk_segments,
+                        &mut next_chunk,
+                        &self.overflow_chunk_refs[level.clone()],
+                    );
+                }
             }
             let g = &mut self.groups[0];
             g.chunks = 0..next_chunk;
@@ -455,51 +426,28 @@ impl StagedIslandSolver {
                 }
             }
 
-            // Pass B: emit the layout group-major. Within a group: parallel
-            // colors first (each a `color_ranges` entry), then the serial
-            // tail (small colors + the group's grouped/ungroupable overflow).
+            // Pass B: emit the layout group-major. Within a group: the colors
+            // (each a `color_ranges` entry), then the serial overflow.
             for gi in 0..num_groups {
                 let chunks_start = next_chunk;
                 let colors_start = self.color_ranges.len();
                 for (color, start, len) in &runs[gi] {
                     let refs = &self.grouped_chunk_refs[*start as usize..(*start + *len) as usize];
-                    if refs.len().div_ceil(SIMD_WIDTH) >= min_color_chunks {
-                        let range_start = next_chunk;
-                        push_segment(&mut self.chunk_segments, &mut next_chunk, refs);
-                        self.color_ranges.push((*color, range_start..next_chunk));
-                    }
+                    let range_start = next_chunk;
+                    push_segment(&mut self.chunk_segments, &mut next_chunk, refs);
+                    self.color_ranges.push((*color, range_start..next_chunk));
                 }
                 let overflow_start = next_chunk;
-                for (color, start, len) in &runs[gi] {
-                    let _ = color;
-                    let refs = &self.grouped_chunk_refs[*start as usize..(*start + *len) as usize];
-                    if refs.len().div_ceil(SIMD_WIDTH) < min_color_chunks {
-                        push_segment(&mut self.chunk_segments, &mut next_chunk, refs);
-                    }
-                }
-                set.interaction_groups.clear_groups();
-                set.interaction_groups.group_manifold_refs(
-                    island_bodies.len(),
-                    store,
-                    &overflow_by_group[gi],
-                );
-                let grouped_start = self.overflow_chunk_refs.len();
+                set.interaction_groups
+                    .group_manifold_refs(store, &overflow_by_group[gi]);
+                let start = self.overflow_chunk_refs.len();
                 self.overflow_chunk_refs
-                    .extend_from_slice(&set.interaction_groups.simd_ref_interactions);
-                let grouped_end = self.overflow_chunk_refs.len();
-                self.overflow_chunk_refs
-                    .extend_from_slice(&set.interaction_groups.nongrouped_ref_interactions);
-                debug_assert_eq!((grouped_end - grouped_start) % SIMD_WIDTH, 0);
-                push_segment(
-                    &mut self.chunk_segments,
-                    &mut next_chunk,
-                    &self.overflow_chunk_refs[grouped_start..grouped_end],
-                );
-                for i in grouped_end..self.overflow_chunk_refs.len() {
+                    .extend_from_slice(&set.interaction_groups.refs);
+                for level in &set.interaction_groups.level_ranges {
                     push_segment(
                         &mut self.chunk_segments,
                         &mut next_chunk,
-                        &self.overflow_chunk_refs[i..i + 1],
+                        &self.overflow_chunk_refs[start + level.start..start + level.end],
                     );
                 }
 

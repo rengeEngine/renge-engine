@@ -622,6 +622,10 @@ impl ImpulseJointSet {
                 out.push(i);
             }
         }
+        // (renge) Joints are solved in the order of their user data (0: by insertion), so two
+        // worlds that number their joints alike solve them alike.
+        let edges = &self.joint_graph.graph.edges;
+        out.sort_by_key(|i| edges[*i].weight.data.user_data);
     }
 
     /// Removes a joint from the world.

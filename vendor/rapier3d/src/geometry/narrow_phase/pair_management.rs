@@ -9,8 +9,9 @@ use super::{
 use crate::alloc_prelude::*;
 use crate::dynamics::solver::solver_contact_graph::GraphPos;
 use crate::dynamics::{IslandManager, RigidBodySet};
+use crate::geometry::contact_pair::SOLVER_COLOR_UNCOLORED;
 use crate::geometry::{
-    BroadPhasePairEvent, ColliderChanges, ColliderGraphIndex, ColliderHandle, ColliderPair,
+    BroadPhasePairEvent, Collider, ColliderChanges, ColliderGraphIndex, ColliderHandle, ColliderPair,
     ColliderSet, CollisionEvent, ContactManifoldData, ContactPair, InteractionGraph,
     IntersectionPair, PairEventStatus,
 };
@@ -288,6 +289,7 @@ impl NarrowPhase {
                         for edge_id in edges_to_recolor {
                             let pair = &mut self.contact_graph.graph.edges[edge_id].weight;
                             clear_pair_solver_color(&mut self.body_solver_color_masks, pair);
+                            self.solver_recolor = true;
 
                             let touching = pair.has_any_active_contact();
                             if touching {
@@ -555,6 +557,7 @@ impl NarrowPhase {
                     // Emit a contact stopped event if we had a contact before removing the edge.
                     // Also wake up the dynamic bodies that were in contact.
                     if let Some(mut ctct) = contact_pair {
+                        self.solver_recolor |= ctct.solver_color() != SOLVER_COLOR_UNCOLORED;
                         clear_pair_solver_color(&mut self.body_solver_color_masks, &mut ctct);
 
                         if ctct.has_any_active_contact() {
@@ -645,12 +648,23 @@ impl NarrowPhase {
                     .find_edge(gid1.contact_graph_index, gid2.contact_graph_index)
                     .is_none()
                 {
-                    let interaction = if let Some(mut retired) = self.retired_pairs.pop() {
-                        retired.reset_for_reuse(pair.collider1, pair.collider2);
+                    // (renge) The side with the lower solve order comes first.
+                    let key = |co: &Collider, h: ColliderHandle| (co.solve_order, h.0.into_raw_parts().0);
+                    let (key1, key2) = (key(co1, pair.collider1), key(co2, pair.collider2));
+                    let (first, second) = if key1 <= key2 {
+                        (pair.collider1, pair.collider2)
+                    } else {
+                        (pair.collider2, pair.collider1)
+                    };
+                    let mut interaction = if let Some(mut retired) = self.retired_pairs.pop() {
+                        retired.reset_for_reuse(first, second);
                         retired
                     } else {
-                        ContactPair::new(pair.collider1, pair.collider2)
+                        ContactPair::new(first, second)
                     };
+                    if let Some(rigid) = interaction.rigid_mut() {
+                        rigid.solve_order = [key1.min(key2), key1.max(key2)];
+                    }
                     // Keep the solver hints aligned with the edges vec at all times: add/remove
                     // events interleave within a step, so deferred growth would desync the swap_remove
                     // mirroring. On mismatch (deserialized), drop them — they rebuild lazily.

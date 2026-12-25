@@ -41,15 +41,6 @@ use self::sync::StageSync;
 /// Number of work items claimed at once by a worker.
 const BODY_BATCH: usize = 256;
 const CHUNK_BATCH: usize = 8;
-const JOINT_BATCH: usize = 16;
-
-/// Reference worker count the parallel-vs-serial color split is calibrated for.
-///
-/// The split must depend on the scene alone, never on the actual pool size: demoting
-/// a color to the serial overflow tail moves its solve after every parallel color,
-/// so a pool-sized threshold would change the Gauss-Seidel order (and therefore the
-/// results) across machines with different core counts.
-const LAYOUT_REF_WORKERS: usize = 8;
 
 /// Claim-batch size of a constraint stage (~8 claims per worker): tiny batches multiply the
 /// claim/steal cross-core traffic (measurably throttles high worker counts); huge batches leave
@@ -272,9 +263,6 @@ pub(crate) struct StagedIslandSolver {
     joint_overflow_workspace: Vec<JointIndex>,
     /// Joint builders from colors too small to parallelize: solved by worker 0.
     joint_overflow_range: Range<usize>,
-    /// Workspace: the overflow-color manifolds handed to the greedy body-mask
-    /// grouper (snapshotted to sidestep an aliasing borrow of `contact_constraints`).
-    overflow_workspace: Vec<ContactRef>,
     /// Constraint-row range of each scalar joint builder in
     /// `joint_constraints.velocity_constraints` (a joint yields several rows which
     /// must be solved by a same worker since they touch the same bodies).
@@ -286,6 +274,8 @@ pub(crate) struct StagedIslandSolver {
     prev_staged_active_set_epoch: u32,
     prev_staged_assembly_epoch: u32,
     prev_staged_joint_indices: Vec<JointIndex>,
+    /// The contact colors each of those joints had to avoid.
+    prev_staged_contact_colors: Vec<u128>,
     /// Group body ranges the cached joint layout was built for; the reuse gate compares them
     /// explicitly because group boundaries can move without an epoch bump (a component split
     /// keeps the partition key sequence sorted).
@@ -322,7 +312,6 @@ impl StagedIslandSolver {
             color_ranges: Vec::new(),
             groups: Vec::new(),
             grouped_chunk_refs: Vec::new(),
-            overflow_workspace: Vec::new(),
             joint_colors: ParallelInteractionGroups::new(),
             joint_color_ranges: Vec::new(),
             joint_chunk_lanes: Vec::new(),
@@ -335,6 +324,7 @@ impl StagedIslandSolver {
             prev_staged_active_set_epoch: 0,
             prev_staged_assembly_epoch: 0,
             prev_staged_joint_indices: Vec::new(),
+            prev_staged_contact_colors: Vec::new(),
             prev_staged_group_bodies: Vec::new(),
             staged_group_joint_layout: Vec::new(),
             #[cfg(feature = "dim3")]

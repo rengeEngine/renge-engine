@@ -74,7 +74,7 @@ fn restore_props(doc: &mut Document, r: Ref, props: &FxHashMap<rbx_dom_weak::Ust
 
 impl PlaySession {
     // A network slot on the host is a filtered replica. The guest owns
-    // the prediction history and advances its own solver.
+    // the prediction history and steps its own world.
     pub(super) fn network_proxy(&self) -> bool {
         self.client.as_ref().and_then(|c| c.world.as_ref()).is_some_and(|w| w.play_peer.is_some())
     }
@@ -146,12 +146,6 @@ impl Game {
         let client_count = self.play.as_ref().map_or(0, |s| s.client_count);
         {
             let _s = renge_core::bench::scope("p2a_lua_pre");
-            if mode == RunMode::Play && !studio_path() {
-                for idx in 0..client_count {
-                    self.swap_client(idx);
-                    self.hum_face_camera();
-                }
-            }
             // PreAnimation, then Stepped and PreSimulation, once per rendered
             // frame with the frames' time (measured in Studio 0.749); the Animators step per
             // simulation frame below.
@@ -271,7 +265,6 @@ impl Game {
                 let _sc = renge_core::bench::scope("p3_physics_step");
                 let result = {
                     let s = self.play.as_mut().expect("playing");
-                    s.physics.set_realtime(realtime);
                     s.physics.step(&mut self.doc, step)
                 };
                 self.set_both_sim_frames(frame + 1);
@@ -318,7 +311,6 @@ impl Game {
             };
             let s = self.play.as_mut().expect("playing");
             let mut physics = s.physics.0.take().expect("physics is ready");
-            physics.set_realtime(realtime);
             let queued = if realtime {
                 let skip = physics.skip.clone();
                 physics.start_frame(&mut self.doc, step).map(|job| (job, skip))

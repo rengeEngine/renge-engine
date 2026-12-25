@@ -1630,7 +1630,7 @@ impl Game {
         let poses = {
             let _scope = renge_core::bench::scope("npc_solve_pose");
             let inputs: Vec<_> = s.npcs.by_model.iter().filter_map(|(&model, npc)| {
-                let (root, _, _) = s.physics.humanoid_root_shown(model)?;
+                let (root, _, _) = s.physics.humanoid_root(model)?;
                 let articulated = s.physics.is_humanoid_articulated(model);
                 let needs_pose = !articulated
                     && (npc.transforms_dirty

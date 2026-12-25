@@ -170,6 +170,8 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         // The reconstructed world points, reused by the twist-distance loop below.
         let mut points: [<SimdReal as ScalarType>::Vector; MAX_MANIFOLD_POINTS] =
             [Default::default(); MAX_MANIFOLD_POINTS];
+        // (renge) How fast the surface moves at each of them.
+        let mut point_vels = points;
 
         for k in 0..num_points {
             // Per-(point, lane) averaging weight: `1/count` for the lane's own points, zero
@@ -246,6 +248,7 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             twist_warmstart += warmstart_twist_impulse * weight;
             tangent_warmstart += warmstart_tangent_impulse * weight;
             tangent_vel += solver_contact.tangent_velocity * weight;
+            point_vels[k] = solver_contact.tangent_velocity;
 
             out_constraint.limit = friction;
             // `u8::MAX` marks an inactive slot: the impulse writeback skips it.
@@ -310,6 +313,8 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             twist_warmstart.select(counts_simd.simd_gt(SimdReal::splat(1.0)), SimdReal::zero());
         out_constraint.twist_part.impulse_accumulator = -out_constraint.twist_part.impulse;
 
+        // (renge) `update` reads it; without this it kept what the slot held before.
+        out_builder.tangent_vel = tangent_vel;
         out_builder.local_friction_center1 = poses1.inverse_transform_point(friction_center);
         out_builder.local_friction_center2 = poses2.inverse_transform_point(friction_center2);
 
@@ -319,17 +324,24 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
         // Twist part. It has no effect when there is only one point.
         if num_points > 1 {
             let mut twist_dists = [SimdReal::zero(); MAX_MANIFOLD_POINTS];
+            // (renge) The turn of the surface under the contact (a box on a turntable that
+            // is no body here): the spin about the normal that fits the points' velocities.
+            let mut swirl = SimdReal::zero();
+            let mut spread = SimdReal::zero();
             for (k, point) in points.iter().enumerate().take(num_points) {
                 // Inactive slots contribute no twist lever arm.
                 let active = counts_simd.simd_gt(SimdReal::splat(k as Real));
                 twist_dists[k] = (friction_center - *point)
                     .simd_length()
                     .select(active, SimdReal::zero());
+                let arm = *point - friction_center;
+                swirl += arm.gcross(point_vels[k]).gdot(force_dir1).select(active, SimdReal::zero());
+                spread += twist_dists[k] * twist_dists[k];
             }
 
             let ii_twist_dir1 = poses1.ii.transform_vector(force_dir1);
             let ii_twist_dir2 = poses2.ii.transform_vector(-force_dir1);
-            out_constraint.twist_part.rhs = SimdReal::zero();
+            out_constraint.twist_part.rhs = swirl * utils::simd_inv(spread);
             out_constraint.twist_part.r =
                 utils::simd_inv(ii_twist_dir1.gdot(force_dir1) + ii_twist_dir2.gdot(-force_dir1));
             out_constraint.twist_dists = twist_dists;
@@ -481,7 +493,10 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
                 // NOTE: `info.restitution_seed` is deliberately NOT part of the substep
                 // rhs (the speculative slack would truncate the bounce there):
                 // `Self::apply_restitution` applies it once, after all substeps.
-                let rhs_wo_bias = dist.simd_max(SimdReal::zero()) * inv_dt;
+                // (renge) A surface moving into the other body carries it at its own speed (a
+                // lift under a box), not only by the push out of the overlap it makes.
+                let carried = self.tangent_vel.gdot(constraint.dir1).simd_min(SimdReal::zero());
+                let rhs_wo_bias = dist.simd_max(SimdReal::zero()) * inv_dt + carried;
                 // No slop deadzone on the bias:
                 // `allowed_linear_error` is geometric slop, not a solver deadzone.
                 // A deadzone makes large piles settle deep, wedge, and creep.
@@ -545,7 +560,9 @@ impl ContactWithTwistFrictionBuilder<SimdReal> {
             let p2 = poses2.transform_point(info.local_p2);
             let dist = info.dist + (p1 - p2).gdot(constraint.dir1);
             // See `update`: the restitution seed is applied by `apply_restitution`, not here.
-            normal_part.rhs = dist.simd_max(SimdReal::zero()) * inv_dt;
+            // (renge) See `update`.
+            let carried = self.tangent_vel.gdot(constraint.dir1).simd_min(SimdReal::zero());
+            normal_part.rhs = dist.simd_max(SimdReal::zero()) * inv_dt + carried;
             normal_part.cfm_factor = SimdReal::splat(1.0);
         }
 

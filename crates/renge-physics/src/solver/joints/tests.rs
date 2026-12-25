@@ -5,7 +5,7 @@ use glam::{Mat3, Vec3};
 
 use super::instance::{Class, Desc, End, Inst};
 use super::*;
-use super::RowExt;
+use crate::solver::body::NONE;
 use crate::solver::linsys::{ldl_eps, DualLdl, LdlRow};
 
 /// A sim body for the tests: inverse mass and world inverse inertia.
@@ -66,11 +66,11 @@ fn ldl_only(inst: &mut Inst, ra: &Rec, rb: &Rec, pa: &Pose, pb: &Pose, body_b: &
         if active & (1 << ci) == 0 {
             continue;
         }
-        c.prepare_rows(&mut rows, h, &cfg);
+        c.prepare_rows(&mut rows);
         c.build(&mut rows, &cx);
         let mut lrows = Vec::new();
         for r in 0..c.n_rows as usize {
-            if !c.is_ldl_row(r, &cfg) {
+            if !c.is_ldl_row(r) {
                 assert_eq!(rows[r].hi[0], 0.0, "a first solve's PGS row here is bounded to 0");
                 continue;
             }
@@ -223,24 +223,6 @@ fn dual_ldl_matches_dense_solve() {
     assert_eq!(ldl.rebuilds, 1);
 }
 
-/// Studio: block rows store λ/h with no adaptation; PGS rows adapt ω toward
-/// the 0x74 block's target 1.5 by w = 0.2 per solve when the prediction holds.
-#[test]
-fn kept_write_back_rules() {
-    let cfg = JointCfg::for_level(1);
-    let h = 1.0 / 240.0;
-    let mut k = Kept::default();
-    k.store([0.5, 0.25], [1.0, 1.0], h, false, false, &cfg);
-    let inv = 1.0 / h as f64;
-    assert_eq!(k.lam, [inv * 0.5, inv * 0.25]);
-    assert_eq!(k.c, [1.9, 1.9]);
-    let mut k = Kept::default();
-    k.store([0.0, 0.0], [1.9, 1.9], h, false, true, &cfg);
-    // rel = 0 → t = P[2] = 1.5 ≤ c → w = P[5] = 0.2: c = 0.8·1.9 + 0.2·1.5
-    assert!((k.c[0] - (0.8 * 1.9 + 0.2 * 1.5)).abs() < 1e-6);
-    assert!((k.a[0] - 0.1).abs() < 1e-7);
-}
-
 /// JOINT §5 with the spring scene's numbers (k 200, d 5, two 0.7-mass parts): T = 2.919,
 /// dtmax = 0.0465 ≥ 4h → L = 4 → conn = min(L, 2) = 2.
 #[test]
@@ -313,41 +295,6 @@ fn gyro_first_step() {
     assert_eq!(c.hi, Vec3::splat(8e5));
     // the filters advanced: g = 0.1, h0 = the error
     assert!((c.gyro.as_ref().unwrap().filt[1][0] - 0.1).abs() < 1e-7);
-}
-
-/// Class::Fixed produces 6 rigid equality rows (3 positional + 3 orientational)
-/// locking two dynamic bodies together (used for dynamic seat welds).
-#[test]
-fn fixed_joint_builds_six_rigid_rows() {
-    let desc = Desc {
-        class: Class::Fixed,
-        a: End { body: None, pos: Vec3::new(0.0, 1.0, 0.0), rot: Mat3::IDENTITY, mass: 10.0 },
-        b: End { body: None, pos: Vec3::new(0.0, -1.0, 0.0), rot: Mat3::IDENTITY, mass: 2.0 },
-        in_world: true,
-    };
-    let mut next = 0;
-    let mut inst = Inst::new(&desc, &mut next);
-    assert_eq!(inst.active.count_ones(), 2, "Fixed weld builds BallInSocket + Orient connectors");
-    let h = 1.0 / 240.0;
-    let ra = Rec::default();
-    let rb = Rec {
-        v: Vec3::ZERO,
-        w: Vec3::ZERO,
-        com: Vec3::new(0.1, 2.0, 0.0),
-        v_ref: Vec3::ZERO,
-        w_ref: Vec3::ZERO,
-    };
-    let pb = Pose { r: Mat3::from_rotation_y(0.1), p: Vec3::new(0.1, 2.0, 0.0) };
-    let body_b = Body { inv_m: 0.5, inv_i: Mat3::from_diagonal(Vec3::splat(1.0)) };
-    let [(dv, dw), (dp, dq)] = ldl_only(&mut inst, &ra, &rb, &Pose::IDENTITY, &pb, &body_b, h);
-    let total_rows: usize = inst.conns.iter().enumerate()
-        .filter(|(ci, _)| inst.active & (1 << ci) != 0)
-        .map(|(_, c)| c.n_rows as usize)
-        .sum();
-    assert_eq!(total_rows, 6, "Fixed weld must lock all 6 DOF");
-    assert!(dv.length() < 1e-4 && dw.length() < 1e-4, "zero initial vel needs no vel impulse: {dv:?} {dw:?}");
-    assert!(dp.x < -0.05, "position lane corrects +X offset: {dp:?}");
-    assert!(dq.y < -0.05, "position lane corrects +Y yaw offset: {dq:?}");
 }
 
 /// Studio P1 oracle (studio_physics_oracle.txt): RocketPropulsion tick-1 matches
@@ -453,7 +400,7 @@ fn align_axis_to_chord_builds_rigid_and_servo_rows() {
             let pa = Pose { r: Mat3::IDENTITY, p: Vec3::new(0.0, 100.0, 0.0) };
             let cx = Ctx { ra: &ra, rb: &rb, pa: &pa, pb: &Pose::IDENTITY, cfg: &cfg, h, gs: None, lam0: [0.0; MAX_ROWS] };
             let mut rows = [DualRow::default(); MAX_ROWS];
-            conn.prepare_rows(&mut rows, h, &cfg);
+            conn.prepare_rows(&mut rows);
             conn.build(&mut rows, &cx);
             for k in 0..2 {
                 assert!(rows[k].rhs[0].is_finite() && rows[k].rhs[1].is_finite());
@@ -507,12 +454,12 @@ fn animation_constraint_soft_spring_rows_and_floor() {
     let pb = Pose { r: Mat3::IDENTITY, p: Vec3::new(0.0, 100.0, 0.0) };
     let cx = Ctx { ra: &ra, rb: &rb, pa: &Pose::IDENTITY, pb: &pb, cfg: &cfg, h, gs: None, lam0: [0.0; MAX_ROWS] };
     let mut rows = [DualRow::default(); MAX_ROWS];
-    inst.conns[0].prepare_rows(&mut rows, h, &cfg);
+    inst.conns[0].prepare_rows(&mut rows);
     inst.conns[0].build(&mut rows, &cx);
     assert!((rows[0].rhs[0] - (-2.0 * want_g)).abs() < 1e-3);
     assert!((rows[1].rhs[0] - (-1.0 * want_g)).abs() < 1e-3);
     assert!((rows[0].hi[0] - h * 10000.0).abs() < 1e-3);
-    inst.conns[1].prepare_rows(&mut rows, h, &cfg);
+    inst.conns[1].prepare_rows(&mut rows);
     inst.conns[1].build(&mut rows, &cx);
     assert!((rows[1].rhs[0] - (-0.5 * want_g)).abs() < 1e-3);
     assert!((rows[1].hi[0] - h * 10000.0).abs() < 1e-3);
