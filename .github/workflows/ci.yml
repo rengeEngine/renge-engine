@@ -2,8 +2,7 @@ name: CI
 
 on:
   # Started by hand (Actions > CI > Run workflow), by a pull request or by a
-  # version tag. Not by every push: three systems' builds would soon use up a
-  # private repository's free minutes.
+  # version tag, not by every push.
   workflow_dispatch:
   push:
     tags: ['v*']

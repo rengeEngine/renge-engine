@@ -532,7 +532,7 @@ mod tests {
         assert!(p.next.is_some());
         assert!(p.facets.contains(&"pine".to_string()));
         let t = &p.assets[1];
-        assert_eq!(t.creator.name, "SheriffTaco");
+        assert_eq!(t.creator.name, "Creator 1");
         assert!(t.creator.verified);
         assert_eq!(t.price, Price::Free);
         assert_eq!(t.votes.percent, Some(95));
@@ -544,7 +544,7 @@ mod tests {
     fn v2_other_categories() {
         let a = parse_v2_search(&fixture("v2_search_audio_rain.json"));
         let au = a.assets[0].audio.as_ref().unwrap();
-        assert_eq!(au.artist, "Parry Gripp");
+        assert_eq!(au.artist, "Artist 1");
         assert_eq!(au.duration, 95.0);
         for f in ["v2_search_plugin_building.json", "v2_search_decal_grass.json", "v2_search_meshpart_rock.json", "v2_search_font_round.json"] {
             let p = parse_v2_search(&fixture(f));

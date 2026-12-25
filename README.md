@@ -14,7 +14,7 @@ A native editor and player in Rust, games scripted in Luau, multiplayer over Ste
 No account is needed, and the engine loads nothing from anyone's servers.
 
 > [!NOTE]
-> Renge Engine is a heavily modified version of **rustudio**, under the same license.
+> Renge Engine is a heavily modified version of [**rustudio**](https://github.com/rustudio-org/rustudio), under the same license.
 > [What was replaced, added and kept](#how-different-it-is-from-rustudio) is listed below.
 
 ## What's in it
@@ -102,6 +102,8 @@ You need [Rust](https://rustup.rs). On a Mac, also the Xcode command line tools;
 packages `pkg-config`, `libasound2-dev` and `libudev-dev` (Debian and Ubuntu names).
 
 ```sh
+git clone https://github.com/rengeEngine/renge-engine.git
+cd renge-engine
 cargo build --release
 ./target/release/renge-engine
 ```
@@ -127,9 +129,19 @@ NVIDIA card yet. What games may still miss is in [ENGINE-GAPS.md](docs/ENGINE-GA
 | [Scripting in Neovim](docs/NEOVIM.md) | [What the engine can't do yet](docs/ENGINE-GAPS.md) |
 | [Exporting](docs/EXPORT.md) and [Steam](docs/STEAM.md) | |
 
+## Helping
+
+Bug reports and pull requests are welcome. For a bug, say what you did, what happened and which system you are on, and add a
+small place that shows it if you can. For a change, [AGENTS.md](AGENTS.md) says how to build, test and look at the result.
+
+Found a security problem? Please report it privately, with **Report a vulnerability** on the repository's Security tab.
+
 ## License
 
 [GPL-3.0-only](LICENSE), like rustudio, which this is a modified version of.
 What that means for a game you sell: [exporting](docs/EXPORT.md#what-to-check-before-selling).
 The built-in materials are CC0 ([where each comes from](materials/sources.txt)), and so are the player model and its
-animations, by Quaternius. Code in `vendor/` keeps its own licenses.
+animations, by Quaternius. Code in `vendor/` keeps its own licenses. Everyone whose work is in here is in [CREDITS.md](CREDITS.md).
+
+Renge Engine is an independent project. It is not made, endorsed or supported by Roblox Corporation; Roblox and Roblox Studio
+are its trademarks.

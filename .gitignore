@@ -29,3 +29,6 @@ checks/**/waxley-data/
 
 /compress.sh
 /apply-patch.sh
+
+# Tones the sound tests write
+/content/sounds/
