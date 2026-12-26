@@ -27,14 +27,15 @@ temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT HUP INT TERM
 stage="$temp/Renge Engine"
 mkdir -p "$stage" "$(dirname "$out")"
-cp "$from/renge-engine.exe" "$from/renge-player.exe" "$from/steam_api64.dll" api-dump.json "$stage/"
+cp "$from/renge-engine.exe" "$from/renge-player.exe" "$from/steam_api64.dll" "$from/phonon.dll" api-dump.json "$stage/"
+cp crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt "$stage/"
 cp -R plugins "$stage/plugins"
 cp -R materials "$stage/materials"
 mkdir "$stage/examples" "$stage/guides"
 cp examples/*.renge "$stage/examples/"
-cp docs/CHAT.md docs/SHADERS.md docs/MATERIALS.md docs/CUSTOM-ASSETS.md docs/ANIMATION.md docs/MOVEMENT.md docs/EXPORT.md docs/SERVICES.md docs/STEAM.md "$stage/guides/"
+cp docs/CHAT.md docs/SHADERS.md docs/MATERIALS.md docs/CUSTOM-ASSETS.md docs/ANIMATION.md docs/MOVEMENT.md docs/EXPORT.md docs/SERVICES.md docs/STEAM.md docs/AUDIO.md "$stage/guides/"
 "$repo/tools/plain-paths.sh" "$stage/renge-engine.exe" "$stage/renge-player.exe"
-"$repo/tools/players.sh" keep Windows "$stage/renge-player.exe" "$stage/steam_api64.dll"
+"$repo/tools/players.sh" keep Windows "$stage/renge-player.exe" "$stage/steam_api64.dll" "$stage/phonon.dll"
 "$repo/tools/players.sh" give Windows "$stage"
 if LC_ALL=C grep -rlF "$HOME" "$stage"; then
     echo "the files above still name $HOME" >&2

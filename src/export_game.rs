@@ -17,6 +17,8 @@ use crate::export_players::{self as players, Platform, Template};
 use crate::file_dialog::{Kind, Purpose};
 
 const LICENSE_FILE: &str = "ENGINE-LICENSE.txt";
+const SOUND_LICENSE_FILE: &str = "STEAM-AUDIO-LICENSE.txt";
+const SOUND_LICENSE: &str = include_str!("../crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt");
 /// The data folder of exports before 0.17, which had loose files.
 const OLD_DATA: &str = "game";
 
@@ -90,7 +92,7 @@ fn zip_export(job: &Job, platform: Platform, folder: &Path, parent: &Path) -> Re
         return Err(format!("{} already exists and isn't an exported game", file.display()));
     }
     let part = parent.join(format!(".renge-export-{}.zip", std::process::id()));
-    let made = players::zip(folder, &part, &[&title, platform.steam_library()])
+    let made = players::zip(folder, &part, &[&title, platform.steam_library(), platform.sound_library()])
         .and_then(|()| std::fs::rename(&part, &file).map_err(|e| in_use(&file, e)));
     let _ = std::fs::remove_file(&part);
     made.map(|()| file)
@@ -163,6 +165,10 @@ fn write(job: &Job, platform: Platform, template: &Template, target: &Path) -> R
     // (the program links to it, so it comes along with Steam off too)
     if let Some(steam) = &template.steam {
         players::copy(steam, &programs.join(platform.steam_library()))?;
+    }
+    if let Some(sound) = &template.sound {
+        players::copy(sound, &programs.join(platform.sound_library()))?;
+        std::fs::write(data.join(SOUND_LICENSE_FILE), SOUND_LICENSE).map_err(|e| failed(&data, e))?;
     }
     engine_files(&data.join(ENGINE_FILE))?;
     std::fs::write(data.join(LICENSE_FILE), ENGINE_LICENSE).map_err(|e| failed(&data, e))?;
@@ -733,6 +739,7 @@ mod tests {
         std::fs::create_dir_all(&template).unwrap();
         std::fs::write(template.join(platform.programs()[0]), game_pack::KEY).unwrap();
         std::fs::write(template.join(platform.steam_library()), "steam").unwrap();
+        std::fs::write(template.join(platform.sound_library()), "sound").unwrap();
         let icon = dir.0.join("icon.png");
         image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 60, 40, 255])).save(&icon).unwrap();
         let mut graphics = serde_json::Map::new();
@@ -751,7 +758,8 @@ mod tests {
         let (job, template) = job(&dir, Platform::Windows);
         let made = export(&job, Platform::Windows, &template, &dir.0).unwrap();
         assert_eq!(made, dir.0.join("Rocks & Co 2"));
-        for file in ["Rocks & Co 2.exe", "steam_api64.dll", "Data/Game.pak", "Data/Engine.pak", "Data/ENGINE-LICENSE.txt"] {
+        let data = ["Data/Game.pak", "Data/Engine.pak", "Data/ENGINE-LICENSE.txt", "Data/STEAM-AUDIO-LICENSE.txt"];
+        for file in ["Rocks & Co 2.exe", "steam_api64.dll", "phonon.dll"].into_iter().chain(data) {
             assert!(made.join(file).is_file(), "{file}");
         }
         let pack = Pack::read(&made.join(PACK_DIR)).unwrap();
@@ -763,7 +771,7 @@ mod tests {
         assert!(["color", "mix"].iter().all(|map| engine.read(&format!("materials/brick/{map}.jpg")).unwrap().is_ok()));
         let mut all: Vec<_> = std::fs::read_dir(&made).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         all.sort();
-        assert_eq!(all, ["Data", "Rocks & Co 2.exe", "steam_api64.dll"], "nothing lies open");
+        assert_eq!(all, ["Data", "Rocks & Co 2.exe", "phonon.dll", "steam_api64.dll"], "nothing lies open");
         // (again, over the first)
         std::fs::write(made.join("old.txt"), "old").unwrap();
         export(&job, Platform::Windows, &template, &dir.0).unwrap();

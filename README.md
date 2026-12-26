@@ -122,7 +122,7 @@ NVIDIA card yet. What games may still miss is in [ENGINE-GAPS.md](docs/ENGINE-GA
 | Making a game | Working on the engine |
 |---|---|
 | [Materials, meshes, animations, sounds](docs/CUSTOM-ASSETS.md) | [AGENTS.md](AGENTS.md): where to start |
-| [Movement](docs/MOVEMENT.md) and [animation](docs/ANIMATION.md) | [Developing](docs/DEVELOPING.md): crates, files, test tools |
+| [Movement](docs/MOVEMENT.md), [animation](docs/ANIMATION.md) and [sound](docs/AUDIO.md) | [Developing](docs/DEVELOPING.md): crates, files, test tools |
 | [Shaders](docs/SHADERS.md) | [What "correct" means](docs/CORRECT.md) |
 | [Text and voice chat](docs/CHAT.md) | [The editor's window](docs/EDITOR-UI.md) |
 | [Services and their names](docs/SERVICES.md) | [Where the renderer is going](docs/RENDERER-PLAN.md) |

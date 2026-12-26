@@ -278,6 +278,7 @@ impl MainMenu {
                 if let Some(new) = changed.settings {
                     new.keep(&now);
                     renge_engine::audio::set_master_global(new.volume as f32);
+                    renge_engine::audio_dsp::set_headphones(new.headphones);
                 }
             }
             Page::Join => {

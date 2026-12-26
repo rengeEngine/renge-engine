@@ -1,6 +1,6 @@
 #!/bin/sh
 # The players that games for other systems are made from (File > Export Game).
-#   tools/players.sh keep PLATFORM PLAYER STEAM_LIBRARY
+#   tools/players.sh keep PLATFORM PLAYER STEAM_LIBRARY [SOUND_LIBRARY]
 #       puts a built player into target/players/PLATFORM, packed
 #   tools/players.sh give PLATFORM FOLDER
 #       copies the ones for every other platform into FOLDER/players
@@ -15,7 +15,7 @@ case "$1" in
     keep)
         temp=$(mktemp -d)
         trap 'rm -rf "${temp:?}"' EXIT HUP INT TERM
-        for file in "$3" "$4"; do cp "$file" "$temp/"; done
+        for file in "$3" "$4" ${5:+"$5"}; do cp "$file" "$temp/"; done
         player="$temp/$(basename "$3")"
         "$repo/tools/plain-paths.sh" "$player"
         # (changing it broke its signature)

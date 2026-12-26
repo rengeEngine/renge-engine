@@ -14,9 +14,12 @@ Frame.Heartbeat:Connect(function(seconds) end)
 | Name | What it is for | Class |
 |---|---|---|
 | `World` | Everything in the 3D scene. Scripts also have it as `world` | `Workspace` |
+| `SharedCode` | ModuleScripts both the server and the players `require` | `SharedCode` |
 | `SharedAssets` | Things both the server and the players use | `ReplicatedStorage` |
-| `ServerAssets` | Things only the server can see | `ServerStorage` |
 | `ServerCode` | Scripts that run on the server | `ServerScriptService` |
+| `ServerAssets` | Things only the server can see | `ServerStorage` |
+| `ClientCode` | LocalScripts that run for each player | `ClientCode` |
+| `ClientAssets` | Things for the players' own scripts: menus, effects, sounds | `ClientAssets` |
 | `StartupCode` | Runs first, while a game loads | `ReplicatedFirst` |
 | `DefaultUI` | Menus and on-screen displays every player gets | `StarterGui` |
 | `DefaultPlayer` | How players start out | `StarterPlayer` |
@@ -41,6 +44,28 @@ Frame.Heartbeat:Connect(function(seconds) end)
 | `Haptics` | Gamepad vibration | `HapticService` |
 | `ClientCode` | In DefaultPlayer: scripts that run for each player | `StarterPlayerScripts` |
 | `CharacterCode` | In DefaultPlayer: scripts put into each character | `StarterCharacterScripts` |
+
+## Code and assets
+
+There is a place for code and one for assets on each side:
+
+|  | Code | Assets |
+|---|---|---|
+| Both | `SharedCode` | `SharedAssets` |
+| Server | `ServerCode` | `ServerAssets` |
+| Client | `ClientCode` | `ClientAssets` |
+
+Only what is in `ServerCode` and `ServerAssets` stays on the server. The rest is
+copied to every player, so keep secrets out of it. The server can see
+`ClientCode` and `ClientAssets` too, but runs none of the LocalScripts there.
+
+LocalScripts in `ClientCode` run once for each player when they join, after
+`StartupCode`, and stay where they are. `DefaultPlayer.ClientCode` still works as
+before: what is in it is copied into each player's PlayerScripts.
+
+An older place gets the ones it doesn't have, empty, when it is opened.
+
+## The others
 
 `Players`, `Lighting`, `Teams`, `Debris` and the rest go by their class.
 

@@ -81,4 +81,5 @@ Renge Engine is a modified version of rustudio. Both are free software under
 the GNU General Public License, version 3 (GPL-3.0-only):
 https://www.gnu.org/licenses/gpl-3.0.html
 Whoever gives you this program must also offer you its source code. It comes
-with no warranty. steam_api64.dll is Valve's.
+with no warranty. steam_api64.dll is Valve's, and so is
+phonon.dll (STEAM-AUDIO-LICENSE.txt).

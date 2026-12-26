@@ -2352,6 +2352,7 @@ impl Guest {
             game.with_side(Side::Client, |rt, _, _| host.load_plugins(rt));
             if game.keep_game_settings {
                 let saved = renge_core::game_settings::load();
+                renge_engine::audio_dsp::set_headphones(saved.headphones.unwrap_or(true));
                 if let Some(s) = game.play.as_mut() {
                     s.game.menu.lua.extend(saved.client_lua());
                 }

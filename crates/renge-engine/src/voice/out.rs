@@ -1,5 +1,5 @@
 //! The voices a player hears, on their way to the speakers.
-use super::up::{Up, UP};
+use super::up::{Up, BLOCK, UP};
 use super::Client;
 use renge_core::mech::*;
 use rodio::{ChannelCount, SampleRate, Source};
@@ -10,12 +10,16 @@ use std::time::Duration;
 pub struct Out {
     from: Weak<Client>,
     up: Up,
+    /// The voices that come from somewhere, left and right, and how much of it
+    /// was played.
+    space: [[f32; BLOCK * UP]; 2],
+    at: usize,
     right: Option<f32>,
 }
 
 impl Out {
     pub fn new(client: &Arc<Client>) -> Self {
-        Self { from: Arc::downgrade(client), up: Up::default(), right: None }
+        Self { from: Arc::downgrade(client), up: Up::default(), space: [[0.0; BLOCK * UP]; 2], at: 0, right: None }
     }
 }
 
@@ -27,11 +31,21 @@ impl Iterator for Out {
         }
         // (asked only when there is more to make)
         let client = if self.up.empty() { Some(self.from.upgrade()?) } else { None };
-        let [left, right] = self.up.next(|sound| {
+        if let Some(client) = &client {
+            let [left, right] = &mut self.space;
+            left.fill(0.0);
+            right.fill(0.0);
+            client.mix_in_space(left, right);
+            self.at = 0;
+        }
+        let [mut left, mut right] = self.up.next(|sound| {
             if let Some(client) = client {
                 client.mix(sound);
             }
         });
+        left += self.space[0][self.at];
+        right += self.space[1][self.at];
+        self.at += 1;
         self.right = Some(right);
         Some(left)
     }

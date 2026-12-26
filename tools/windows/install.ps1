@@ -80,7 +80,7 @@ trap {
 }
 $Prefix = [IO.Path]::GetFullPath($Prefix)
 $shortcutPath = Join-Path $ProgramsDirectory 'Renge Engine.lnk'
-$files = @('renge-engine.exe', 'renge-player.exe', 'steam_api64.dll', 'api-dump.json', 'LICENSE', 'README.md', 'install.ps1', 'uninstall.cmd')
+$files = @('renge-engine.exe', 'renge-player.exe', 'steam_api64.dll', 'phonon.dll', 'STEAM-AUDIO-LICENSE.txt', 'api-dump.json', 'LICENSE', 'README.md', 'install.ps1', 'uninstall.cmd')
 $exe = Join-Path $Prefix 'renge-engine.exe'
 # Fail before copying if the installed executable is still running.
 if (Test-Path $exe) {

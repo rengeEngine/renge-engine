@@ -261,6 +261,7 @@ Use `cargo check --workspace --all-targets` and `cargo test --workspace` to chec
 | `crates/renge-engine/src/sim_access.rs` | what a simulation callback may touch: the API dump's SimulationAccess / ThreadSafety and the two error messages |
 | `crates/renge-engine/src/input_stream.rs`, `crates/renge-engine/src/prediction.rs` | Server Authority: the client's inputs, ControlStates and camera reaching the server each simulation frame; GetPredictionStatus / SetPredictionMode |
 | `crates/renge-engine/src/stitch.rs` | Server Authority: keys for instances made in simulation callbacks; replicate.rs `stitch_arrive` makes the client's one the server's copy |
+| `crates/renge-steam-audio`, `crates/renge-engine/src/audio_dsp.rs`, `acoustics.rs` | sound in 3D: Valve's library and how it is loaded, direction and effects, walls and rooms ([AUDIO.md](AUDIO.md)) |
 | `crates/renge-core/src/default_scripts.rs` | the default player and character scripts, and where they are looked for |
 | `crates/renge-core/src/mesh.rs`, `crates/renge-core/src/texture.rs`, `crates/renge-core/src/assets.rs` | mesh parsing (Classic mesh 1–7, OBJ), PNG/JPEG/DDS, asset download and cache, clothing |
 | `crates/renge-engine/src/runtime_ext.rs`, `crates/renge-engine/src/library.luau` | engine members beyond the core API (ClickDetector, Sound, Mouse, tags, raycasts…) and services written in Luau (TweenService, Debris, DataStores…) |

@@ -53,6 +53,15 @@ impl Platform {
         }
     }
 
+    /// Steam Audio, which the program does without if it isn't there.
+    pub fn sound_library(self) -> &'static str {
+        match self {
+            Self::Windows => "phonon.dll",
+            Self::MacOs => "libphonon.dylib",
+            Self::Linux => "libphonon.so",
+        }
+    }
+
     /// The system a program is for, by how its file starts.
     fn of_program(start: &[u8]) -> Option<Self> {
         match start {
@@ -70,13 +79,14 @@ impl Platform {
 pub struct Template {
     pub program: PathBuf,
     pub steam: Option<PathBuf>,
+    pub sound: Option<PathBuf>,
 }
 
 impl Template {
     pub fn in_folder(dir: &Path, platform: Platform) -> Option<Self> {
         let file = |name: &str| [dir.join(name), dir.join(format!("{name}.gz"))].into_iter().find(|p| p.is_file());
         let program = platform.programs().into_iter().find_map(file)?;
-        Some(Self { program, steam: file(platform.steam_library()) })
+        Some(Self { program, steam: file(platform.steam_library()), sound: file(platform.sound_library()) })
     }
 
     /// This renge for its own platform, else the player that came with it for
@@ -86,8 +96,9 @@ impl Template {
             let exe = std::env::current_exe().ok()?;
             let dir = exe.parent()?;
             return Self::in_folder(dir, platform).or_else(|| {
-                let steam = dir.join(platform.steam_library());
-                Some(Self { program: exe.clone(), steam: steam.is_file().then_some(steam) })
+                let file = |name: &str| Some(dir.join(name)).filter(|p| p.is_file());
+                let (steam, sound) = (file(platform.steam_library()), file(platform.sound_library()));
+                Some(Self { program: exe.clone(), steam, sound })
             });
         }
         let ours = paths::resource(&format!("players/{}/{}.gz", platform.name(), platform.programs()[0]));
@@ -152,7 +163,7 @@ pub fn add(file: &Path, platform: Platform) -> Result<(), String> {
 
 fn add_to(file: &Path, platform: Platform, dir: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", file.display());
-    let mut found = Found { platform, program: None, steam: None, other: None };
+    let mut found = Found { platform, program: None, steam: None, sound: None, other: None };
     let mut start = [0; 4];
     let mut opened = File::open(file).map_err(failed)?;
     let _ = opened.read_exact(&mut start);
@@ -163,7 +174,7 @@ fn add_to(file: &Path, platform: Platform, dir: &Path) -> Result<(), String> {
         each_in_tar(&mut GzDecoder::new(opened), &mut |name, r| found.look(name, r)).map_err(failed)?;
     } else {
         // (a program by itself, with the rest beside it)
-        for path in [file.to_path_buf(), file.with_file_name(platform.steam_library())] {
+        for path in [file.to_path_buf(), file.with_file_name(platform.steam_library()), file.with_file_name(platform.sound_library())] {
             if let Ok(mut r) = File::open(&path) {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 found.look(&name, &mut r).map_err(failed)?;
@@ -183,7 +194,8 @@ fn add_to(file: &Path, platform: Platform, dir: &Path) -> Result<(), String> {
     let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
     std::fs::create_dir_all(dir).map_err(failed)?;
     let name = platform.programs()[rank];
-    for (name, bytes) in [(platform.steam_library(), steam), (name, program)] {
+    let sound = found.sound.map(|sound| (platform.sound_library(), sound));
+    for (name, bytes) in [(platform.steam_library(), steam)].into_iter().chain(sound).chain([(name, program)]) {
         let part = dir.join(format!("{name}.part"));
         std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, dir.join(name))).map_err(failed)?;
     }
@@ -200,6 +212,7 @@ struct Found {
     /// With its place in `Platform::programs`.
     program: Option<(usize, Vec<u8>)>,
     steam: Option<Vec<u8>>,
+    sound: Option<Vec<u8>>,
     /// A program for another system.
     other: Option<Platform>,
 }
@@ -210,7 +223,8 @@ impl Found {
         let (name, packed) = name.strip_suffix(".gz").map_or((name, false), |n| (n, true));
         let program = Platform::ALL.iter().find_map(|p| p.programs().iter().position(|n| *n == name));
         let steam = name == self.platform.steam_library();
-        if program.is_none() && !steam || program.is_some_and(|rank| self.program.as_ref().is_some_and(|(have, _)| *have <= rank)) {
+        let sound = name == self.platform.sound_library();
+        if program.is_none() && !steam && !sound || program.is_some_and(|rank| self.program.as_ref().is_some_and(|(have, _)| *have <= rank)) {
             return Ok(());
         }
         let mut bytes = Vec::new();
@@ -224,6 +238,7 @@ impl Found {
                 Some(p) if p == self.platform => self.program = Some((rank, bytes)),
                 other => self.other = self.other.or(other),
             },
+            None if sound => self.sound = Some(bytes),
             None => self.steam = Some(bytes),
         }
         Ok(())
@@ -399,13 +414,19 @@ mod tests {
     fn a_player_is_taken_out_of_a_linux_download() {
         let d = dir("tar");
         let file = d.join("renge-engine-linux-x86_64.tar.gz");
-        let files: [(&str, &[u8]); 4] =
-            [("r/README.md", b"hi"), ("r/renge-engine", b"\x7fELF the editor"), ("r/renge-player", ELF), ("r/libsteam_api.so", b"steam")];
+        let files: [(&str, &[u8]); 5] = [
+            ("r/README.md", b"hi"),
+            ("r/renge-engine", b"\x7fELF the editor"),
+            ("r/renge-player", ELF),
+            ("r/libsteam_api.so", b"steam"),
+            ("r/libphonon.so", b"sound"),
+        ];
         std::fs::write(&file, gz(&tar(&files))).unwrap();
         add_to(&file, Platform::Linux, &d.join("Linux")).unwrap();
         let t = Template::in_folder(&d.join("Linux"), Platform::Linux).unwrap();
         assert_eq!(std::fs::read(&t.program).unwrap(), ELF);
         assert_eq!(std::fs::read(t.steam.unwrap()).unwrap(), b"steam");
+        assert_eq!(std::fs::read(t.sound.unwrap()).unwrap(), b"sound");
         let wrong = add_to(&file, Platform::MacOs, &d.join("macOS")).unwrap_err();
         assert!(wrong.contains("for Linux") && !d.join("macOS").exists(), "{wrong}");
         // (cut short)
@@ -429,6 +450,7 @@ mod tests {
         // An app for one system has the players of the others.
         add_to(&file, Platform::MacOs, &d.join("mac")).unwrap();
         let t = Template::in_folder(&d.join("mac"), Platform::MacOs).unwrap();
+        assert!(t.sound.is_none(), "one from before Steam Audio");
         assert_eq!((std::fs::read(&t.program).unwrap(), t.chips()), (MAC.to_vec(), Some("Apple Silicon")));
         if cfg!(unix) {
             let out = std::process::Command::new("unzip").arg("-q").arg(&file).arg("-d").arg(d.join("out")).status();

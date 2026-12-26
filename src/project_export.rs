@@ -29,9 +29,12 @@ use renge_core::project_values::{resolve, to_json};
 /// The containers offered (path under the DataModel, on by default).
 pub const CONTAINERS: &[(&str, bool)] = &[
     ("StartupCode", true),
+    ("SharedCode", true),
     ("SharedAssets", true),
     ("ServerCode", true),
     ("ServerAssets", true),
+    ("ClientCode", true),
+    ("ClientAssets", true),
     ("DefaultUI", true),
     ("DefaultItems", true),
     ("DefaultPlayer/ClientCode", true),

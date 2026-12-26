@@ -4300,6 +4300,7 @@ impl Gui {
                     | "Players"
                     | "ReplicatedFirst"
                     | "ReplicatedStorage"
+                    | "ClientAssets"
                     | "PluginGuiService"
             ) {
                 continue;

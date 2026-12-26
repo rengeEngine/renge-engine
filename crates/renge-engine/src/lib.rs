@@ -18,6 +18,7 @@ pub mod env_probe;
 pub mod game_avatar;
 pub mod cmeta;
 pub mod dtmeta;
+pub mod acoustics;
 pub mod audio;
 pub mod audio_dsp;
 pub mod audio_scene;

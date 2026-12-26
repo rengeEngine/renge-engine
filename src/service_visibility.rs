@@ -198,6 +198,9 @@ pub fn visible(
 
 /// Studio's ReflectionMetadata and the API dump's superclasses.
 pub fn studio_meta(class: &str) -> Option<Meta> {
+    if renge_core::doc::OWN_SERVICES.contains(&class) {
+        return fallback_meta(class);
+    }
     crate::studio_panels::class_meta()
         .get(class)
         .map(|m| Meta { explorer_order: m.explorer_order, service_visibility: m.service_visibility })
@@ -223,8 +226,8 @@ fn fallback_meta(class: &str) -> Option<Meta> {
         "Workspace" => m(5, None),
         "Players" => m(20, None),
         "Lighting" | "MaterialService" | "ReplicatedFirst" | "ReplicatedStorage"
-        | "ServerScriptService" | "ServerStorage" | "StarterGui" | "StarterPack"
-        | "StarterPlayer" => m(30, None),
+        | "ServerScriptService" | "ServerStorage" | "SharedCode" | "ClientCode" | "ClientAssets"
+        | "StarterGui" | "StarterPack" | "StarterPlayer" => m(30, None),
         "Teams" => m(140, None),
         "SoundService" => m(500, None),
         "TextChatService" => m(511, None),
@@ -333,6 +336,14 @@ mod tests {
         }
         for c in STUDIO_HIDDEN {
             assert!(!check(c, false, &none, Prefs::default()), "{c} should not be listed");
+        }
+    }
+
+    #[test]
+    fn the_engines_own_services_are_listed() {
+        for c in renge_core::doc::OWN_SERVICES {
+            assert!(visible(c, false, &PlaceLists::default(), Prefs::default(), &studio_meta, &studio_superclass), "{c}");
+            assert_eq!(crate::studio_panels::explorer_order(c), crate::studio_panels::explorer_order("ServerStorage"), "{c}");
         }
     }
 

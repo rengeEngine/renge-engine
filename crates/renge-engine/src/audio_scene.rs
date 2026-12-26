@@ -1,5 +1,5 @@
 //! Resolve Classic Sound/SoundGroup properties without coupling the mixer to the DOM.
-use crate::audio_dsp::{rolloff, Effect, Settings};
+use crate::audio_dsp::{rolloff, Effect, Place, Settings};
 use renge_core::{
     doc::{self, Document},
     math::Xform,
@@ -141,8 +141,8 @@ pub fn on_remove(
         Some(Variant::Ref(camera)) if camera.is_some() => xform_of(d, camera),
         _ => d.find_child(ws, "Camera").and_then(|camera| xform_of(d, camera)),
     });
-    let (cam, right) = camera.map_or((Vec3::ZERO, Vec3::X), |c| (c.pos, c.rot.x_axis));
-    let (groups, settings) = settings(d, r, cam, right, listener);
+    let camera = camera.unwrap_or(Xform { pos: Vec3::ZERO, rot: Mat3::IDENTITY });
+    let (groups, settings) = settings(d, r, &camera, listener);
     let region = if matches!(d.prop(r, "PlaybackRegionsEnabled"), Some(Variant::Bool(true))) {
         match d.prop(r, "PlaybackRegion") {
             Some(Variant::NumberRange(n)) => Some((n.min as f64, n.max as f64)),
@@ -163,29 +163,28 @@ pub fn on_remove(
     })
 }
 
+/// Where the game listens (SoundService:SetListener), else the camera.
 pub fn listener_frame(
     d: &Document,
-    cam: Vec3,
-    right: Vec3,
+    camera: &Xform,
     listener: Option<(u32, Option<Xform>, Option<Ref>)>,
-) -> (Vec3, Vec3) {
+) -> Xform {
     match listener {
-        Some((1, Some(cf), _)) => (cf.pos, cf.rot.x_axis),
+        Some((1, Some(cf), _)) => cf,
         Some((mode, _, Some(part))) if mode == 2 || mode == 3 => world(d, part, 0)
-            .map(|x| (x.pos, if mode == 3 { x.rot.x_axis } else { right }))
-            .unwrap_or((cam, right)),
-        _ => (cam, right),
+            .map(|x| Xform { pos: x.pos, rot: if mode == 3 { x.rot } else { camera.rot } })
+            .unwrap_or(*camera),
+        _ => *camera,
     }
 }
 
 pub fn settings(
     d: &Document,
     r: Ref,
-    cam: Vec3,
-    right: Vec3,
+    camera: &Xform,
     listener: Option<(u32, Option<Xform>, Option<Ref>)>,
 ) -> (Vec<(u64, Settings)>, Settings) {
-    let (cam, right) = listener_frame(d, cam, right, listener);
+    let ear = listener_frame(d, camera, listener);
     let mut groups = vec![];
     let mut group = match d.prop(r, "SoundGroup") {
         Some(Variant::Ref(g)) => g,
@@ -202,7 +201,7 @@ pub fn settings(
             key(group),
             Settings {
                 gain: number(d, group, "Volume", 1.).clamp(0., 10.),
-                pan: None,
+                place: None,
                 effects: effects(d, group),
             },
         ));
@@ -225,7 +224,7 @@ pub fn settings(
                 AMBIENT_REVERB_BUS_ID,
                 Settings {
                     gain: 1.0,
-                    pan: None,
+                    place: None,
                     effects: vec![reverb],
                 },
             ),
@@ -243,8 +242,7 @@ pub fn settings(
     let c = d.class_of(parent).unwrap_or_default();
     if doc::is_a(&c, "Attachment") || doc::is_a(&c, "BasePart") {
         if let Some(at) = world(d, parent, 0) {
-            let delta = at.pos - cam;
-            let distance = delta.length();
+            let distance = at.pos.distance(ear.pos);
             let scale = number(d, service, "RolloffScale", 1.);
             s.gain = rolloff(
                 scene::enum_u32(d.prop(r, "RollOffMode")).unwrap_or(0),
@@ -253,10 +251,16 @@ pub fn settings(
                 number(d, r, "RollOffMaxDistance", 10000.),
                 scale,
             );
-            s.pan = Some(delta.normalize_or_zero().dot(right));
+            s.place = Some(Place::new(ear.to_local_point(at.pos)));
         }
     }
     (groups, s)
+}
+
+/// SoundService.AcousticSimulationEnabled: the room around the listener answers.
+pub fn room_on(d: &Document) -> bool {
+    d.find_child(d.dom.root_ref(), "SoundService")
+        .is_some_and(|s| matches!(d.prop(s, "AcousticSimulationEnabled"), Some(Variant::Bool(true))))
 }
 
 const AMBIENT_REVERB_BUS_ID: u64 = 0xA1B1_E27B_0000_0001;
@@ -381,7 +385,8 @@ pub fn doppler_factor_with_velocity(
     (num / den).clamp(0.25, 4.0)
 }
 
-/// Applies acoustic occlusion attenuation & low-pass EQ filtering (`occlusion` in `0.0..=1.0`).
+/// Applies acoustic occlusion attenuation & low-pass EQ filtering (`occlusion` in `0.0..=1.0`):
+/// where there is no Steam Audio to do it (acoustics.rs).
 pub fn apply_occlusion(settings: &mut Settings, occlusion: f32) {
     let occ = occlusion.clamp(0.0, 1.0);
     if occ <= 0.01 {
@@ -406,6 +411,9 @@ fn key(r: Ref) -> u64 {
 mod tests {
     use super::*;
     use rbx_dom_weak::InstanceBuilder;
+
+    const HERE: Xform = Xform { pos: Vec3::ZERO, rot: Mat3::IDENTITY };
+
     #[test]
     fn audio_terrain_attachment_and_group_graph() {
         let mut d = Document::new_place();
@@ -450,19 +458,19 @@ mod tests {
                 .with_property("RollOffMinDistance", 6f32)
                 .with_property("RollOffMaxDistance", 120f32),
         );
-        let (groups, s) = settings(&d, sound, Vec3::ZERO, Vec3::X, None);
+        let (groups, s) = settings(&d, sound, &HERE, None);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0].1.gain * groups[1].1.gain, 0.125);
         assert_eq!(groups[1].1.effects.len(), 2);
         assert_eq!(groups[1].1.effects[0].kind, "EqualizerSoundEffect");
         assert_eq!(groups[1].1.effects[1].kind, "ReverbSoundEffect");
         assert!((s.gain - 0.1).abs() < 1e-6);
-        assert_eq!(s.pan, Some(1.));
+        assert_eq!(s.place.unwrap().direction, [1., 0., 0.]);
+        assert_eq!(s.place.unwrap().blend, 1.);
         let (_, s) = settings(
             &d,
             sound,
-            Vec3::ZERO,
-            Vec3::X,
+            &HERE,
             Some((
                 1,
                 Some(Xform {
@@ -498,7 +506,7 @@ mod tests {
                 ),
         );
         let sound = d.dom.insert(car, InstanceBuilder::new("Sound"));
-        let (groups, mut s) = settings(&d, sound, Vec3::ZERO, Vec3::X, None);
+        let (groups, mut s) = settings(&d, sound, &HERE, None);
         assert_eq!(groups.len(), 1, "AmbientReverb should inject shared master reverb bus");
         assert_eq!(groups[0].1.effects[0].kind, "ReverbSoundEffect");
 

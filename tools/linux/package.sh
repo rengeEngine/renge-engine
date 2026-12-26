@@ -17,9 +17,17 @@ player="$(dirname "$1")/renge-player"
 # Steam's library, built beside the binary.
 steam="$(dirname "$1")/libsteam_api.so"
 [ ! -f "$steam" ] || install -m 755 "$steam" "$stage/libsteam_api.so"
+# Steam Audio. (There is none for ARM: sound is panned there.)
+sound="$(dirname "$1")/libphonon.so"
+if [ -f "$sound" ]; then
+    install -m 755 "$sound" "$stage/libphonon.so"
+    cp "$repo/crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt" "$stage/"
+else
+    sound=
+fi
 # Players for the other systems, to export games for them.
 if [ -f "$player" ] && [ -f "$steam" ]; then
-    "$repo/tools/players.sh" keep Linux "$stage/renge-player" "$stage/libsteam_api.so"
+    "$repo/tools/players.sh" keep Linux "$stage/renge-player" "$stage/libsteam_api.so" ${sound:+"$stage/libphonon.so"}
 fi
 "$repo/tools/players.sh" give Linux "$stage"
 install -m 755 "$repo/install.sh" "$stage/install.sh"

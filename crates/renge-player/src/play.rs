@@ -3082,6 +3082,7 @@ impl Game {
         // UserGameSettings on its first tick.
         if self.keep_game_settings {
             let saved = renge_core::game_settings::load();
+            renge_engine::audio_dsp::set_headphones(saved.headphones.unwrap_or(true));
             if let Some(v) = saved.volume {
                 renge_engine::audio::set_master_global(v);
             }
@@ -3652,6 +3653,7 @@ impl Game {
         }
         if self.keep_game_settings {
             let saved = renge_core::game_settings::load();
+            renge_engine::audio_dsp::set_headphones(saved.headphones.unwrap_or(true));
             if let Some(s) = self.play.as_mut() {
                 s.game.menu.lua.extend(saved.client_lua());
             }
@@ -4386,7 +4388,7 @@ impl Game {
         // StarterPlayer.PlayerModule.InputSetup; a game's in ReplicatedStorage),
         // but not as templates in a container that copies them to players.
         if under.is_none() {
-            for name in ["ReplicatedStorage", "ReplicatedFirst", "StarterPlayer", "StarterGui", "StarterPack", "ServerStorage", "Lighting", "SoundService", "Teams", "Chat", "TextChatService", "Players"] {
+            for name in ["ReplicatedStorage", "SharedCode", "ClientCode", "ClientAssets", "ReplicatedFirst", "StarterPlayer", "StarterGui", "StarterPack", "ServerStorage", "Lighting", "SoundService", "Teams", "Chat", "TextChatService", "Players"] {
                 let Some(svc) = d.find_child(root, name) else { continue };
                 for i in d.dom.descendants_of(svc) {
                     let r = i.referent();
@@ -4760,13 +4762,15 @@ impl Game {
                 return;
             }
             w.client_joined = true;
-            // ReplicatedFirst precedes the player's scripts. Rescan the live
+            // ReplicatedFirst precedes the player's scripts, and ClientCode
+            // the ones in the player. Rescan the live
             // tree here: scripts replicated before join were never queued.
             let cd = w.d();
             let first = cd.find_child(root, "ReplicatedFirst");
-            let mut local = client_scripts(cd, &[first, Some(cplayer)]);
+            let code = cd.find_child(root, "ClientCode");
+            let mut local = client_scripts(cd, &[first, code, Some(cplayer)]);
             for &svc in cd.dom.get_by_ref(root).expect("root").children() {
-                if Some(svc) == first || cd.dom.get_by_ref(svc)
+                if Some(svc) == first || Some(svc) == code || cd.dom.get_by_ref(svc)
                     .is_some_and(|i| i.class == "CoreGui" || i.class == "CorePackages")
                 {
                     continue;
@@ -12608,6 +12612,49 @@ mod client_start_order_tests {
             game.run_luau(Side::Server, r#"assert(table.concat(_G.events, ";") == "12,34;clicked")"#),
             None,
         );
+    }
+
+    /// SharedCode, ClientCode and ClientAssets reach every player, and what is
+    /// in ClientCode runs there and nowhere else.
+    #[test]
+    fn each_side_has_its_code_and_assets() {
+        let mut game = Game::new(None);
+        let root = game.doc.dom.root_ref();
+        let mut put = |service: &str, class: &str, name: &str, source: &str| {
+            let service = game.doc.find_child(root, service).unwrap_or_else(|| panic!("a new place has {service}"));
+            let new = InstanceBuilder::new(class).with_name(name);
+            let new = if source.is_empty() { new } else { new.with_property("Source", source.to_string()) };
+            game.doc.dom.insert(service, new);
+        };
+        put("SharedCode", "ModuleScript", "Greeting", "return { text = 'hello' }");
+        put("ClientAssets", "Folder", "Effects", "");
+        put("ServerStorage", "Folder", "Secret", "");
+        put("ServerScriptService", "Script", "Main", r#"_G.said = require(game.SharedCode.Greeting).text"#);
+        put("ClientCode", "Script", "NotHere", r#"_G.wrong = true"#);
+        put("ClientCode", "LocalScript", "Main", r#"
+            _G.runs = (_G.runs or 0) + 1
+            _G.said = require(game.SharedCode.Greeting).text
+            _G.effects = game.ClientAssets:WaitForChild("Effects")
+            _G.player = game.Players.LocalPlayer.Name
+        "#);
+        game.start_play_multi_joined(2);
+        tick(&mut game, 10);
+        assert_eq!(game.run_luau(Side::Server, r#"
+            assert(_G.said == "hello", "SharedCode on the server")
+            assert(_G.runs == nil and not _G.wrong, "ClientCode ran on the server")
+            local late = Instance.new("Folder", game.ClientAssets)
+            late.Name = "Late"
+        "#), None);
+        tick(&mut game, 10);
+        for client in 0..2 {
+            assert_eq!(game.run_luau_client(client, r#"
+                assert(_G.runs == 1, "ran " .. tostring(_G.runs) .. " times")
+                assert(_G.said == "hello" and _G.effects.Name == "Effects", "SharedCode and ClientAssets")
+                assert(_G.player == game.Players.LocalPlayer.Name and not _G.wrong, "its own player")
+                assert(game.ClientAssets:FindFirstChild("Late"), "what the server adds later")
+                assert(not game:GetService("ServerAssets"):FindFirstChild("Secret"), "ServerAssets stays there")
+            "#), None, "client {client}");
+        }
     }
 
     /// Studio Play (measured): ReplicatedFirst, then StarterPlayerScripts

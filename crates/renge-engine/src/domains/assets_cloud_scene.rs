@@ -219,7 +219,7 @@ fn script_memory(lua:&Lua)->mlua::Result<mlua::Table>{
     }
     let root=node(lua,"ScriptMemory",total)?;root.set("Children",children)?;Ok(root)
 }
-const ROOTS:&[&str]=&["Lighting","MaterialService","Players","ReplicatedFirst","ReplicatedStorage","ServerScriptService","ServerStorage","SoundService","StarterGui","StarterPack","StarterPlayer","Teams","TextChatService","Workspace"];
+const ROOTS:&[&str]=&["ClientAssets","ClientCode","Lighting","MaterialService","Players","ReplicatedFirst","ReplicatedStorage","ServerScriptService","ServerStorage","SharedCode","SoundService","StarterGui","StarterPack","StarterPlayer","Teams","TextChatService","Workspace"];
 const NAMES:&[&str]=&["3D Objects","Physics","UI","Lights","PostProcessing","Scripts","Audio","Animation","Values","Character","Textures","Meshes","Particles","Services & Storage","Misc","Unclassified"];
 const CATEGORIES:&[(&str,usize)]=&[
     ("BasePart",0),

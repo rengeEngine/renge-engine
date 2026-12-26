@@ -113,6 +113,11 @@ fn tool_has_required_handle(d: &Document, tool: Ref) -> bool {
         || tool_handle(d, tool).is_some()
 }
 
+/// The camera's place and turn, as a CFrame has them.
+pub(crate) fn camera_frame(cam: &renge_render::camera::Camera) -> Xform {
+    Xform { pos: cam.pos, rot: glam::Mat3::from_cols(cam.right(), cam.up(), -cam.forward()) }
+}
+
 struct Walk {
     target: Vec3,
     /// When the 8 s clock started, moved on by the time it stood paused.
@@ -304,6 +309,9 @@ pub struct GameState {
     tracks: HashMap<u64, Track>,
     last_listener: Option<(Vec3, f64)>,
     occlusion_ema: HashMap<u64, f32>,
+    /// What is between the listener and the sounds, once one plays. Some(None):
+    /// there is no Steam Audio.
+    acoustics: Option<Option<renge_engine::acoustics::Acoustics>>,
     removed_sounds: Vec<renge_engine::audio_scene::RemovedSound>,
     /// SoundService:PlayLocalSound calls so far (keys their copies).
     local_plays: u64,
@@ -3551,7 +3559,7 @@ impl Game {
     /// Camera position and right axis for 3D audio attenuation/panning of the
     /// active client (uses that client's own `Workspace.CurrentCamera` so parked
     /// clients attenuate against their own camera, not the viewed client's).
-    pub(super) fn active_client_cam_pos_right(&self) -> (Vec3, Vec3) {
+    pub(super) fn active_client_camera(&self) -> Xform {
         if let Some(s) = self
             .play
             .as_ref()
@@ -3564,12 +3572,12 @@ impl Game {
                         _ => cd.find_child(ws, "Camera"),
                     };
                     if let Some(xf) = cam.and_then(|c| renge_render::scene::xform_of(cd, c)) {
-                        return (xf.pos, xf.rot.x_axis);
+                        return xf;
                     }
                 }
             }
         }
-        (self.cam.pos, self.cam.right())
+        camera_frame(&self.cam)
     }
 
     fn sound_command(&mut self, server: Option<Ref>, client: Option<Ref>, cmd: SoundCmd) {
@@ -3788,13 +3796,12 @@ impl Game {
         }
         match self.sound_bytes(&id) {
             renge_core::assets::Fetch::Ready(bytes) => {
-                let (cam_pos, cam_right) = self.active_client_cam_pos_right();
+                let camera = self.active_client_camera();
                 let graph = self.sound_doc(server, client).map(|(d, r)| {
                     renge_engine::audio_scene::settings(
                         d,
                         r,
-                        cam_pos,
-                        cam_right,
+                        &camera,
                         self.audio_listener(),
                     )
                 });
@@ -3898,6 +3905,54 @@ impl Game {
                 Fetch::Unavailable(_) => {}
             }
         }
+    }
+
+    /// The way to each sound that plays somewhere, past what is between it and
+    /// the listener, and the room around them. None without Steam Audio.
+    fn sound_ways(
+        &mut self,
+        now: f64,
+        listener: &Xform,
+        tracks: &[(u64, Option<Ref>, Option<Ref>, bool)],
+    ) -> Option<HashMap<u64, renge_steam_audio::Way>> {
+        let _sc = renge_core::bench::scope("sound_ways");
+        // (nobody hears a client that isn't shown)
+        let audible = self.active_client_audible();
+        let playing = self.play.as_ref()?.game.audio.as_ref().filter(|_| audible);
+        let sounds: Vec<(u64, Vec3)> = tracks
+            .iter()
+            .filter(|(k, ..)| playing.is_some_and(|a| a.is_playing(*k)))
+            .filter_map(|(k, server, client, _)| {
+                let (d, r) = self.sound_doc(*server, *client)?;
+                let (at, part) = renge_engine::audio_scene::emitter_pos_and_part(d, r)?;
+                let physics = &self.play.as_ref()?.physics;
+                Some((*k, physics.sound_leaves(listener.pos, at, part, mech::SOUND_OUT_OF_PART)))
+            })
+            .collect();
+        let s = self.play.as_mut()?;
+        if sounds.is_empty() {
+            // (what still rings goes on; there is nothing new to look for)
+            return s.game.acoustics.as_ref().map_or(Some(HashMap::new()), |a| a.as_ref().map(|_| HashMap::new()));
+        }
+        let a = s.game.acoustics.get_or_insert_with(renge_engine::acoustics::Acoustics::new).as_mut()?;
+        let d = s.other_doc.as_ref().unwrap_or(&self.doc);
+        if a.wants_surfaces(now) {
+            let _sc = renge_core::bench::scope("sound_surfaces");
+            a.surfaces(s.physics.sound_surfaces(
+                &self.doc,
+                listener.pos,
+                mech::SOUND_SURFACES_RANGE,
+                mech::SOUND_SURFACE_MIN,
+                mech::SOUND_SURFACES_MAX,
+            ));
+        }
+        if let Some(audio) = s.game.audio.as_mut() {
+            let on = renge_engine::audio_scene::room_on(d);
+            if on || audio.room_heard() {
+                a.room(now, on, listener, audio.room());
+            }
+        }
+        Some(a.ways(now, listener.pos, &sounds).clone())
     }
 
     /// RENGE_AUDIO_LOG=FILE: one line per Audio::play start (key, sound id,
@@ -4259,7 +4314,7 @@ impl Game {
             }
 
             // Ended / DidLoop, playback position and 3D volume.
-            let (cam, cam_right) = self.active_client_cam_pos_right();
+            let camera = self.active_client_camera();
             let (looped, done) = match self.play.as_mut().and_then(|s| s.game.audio.as_mut()) {
                 Some(a) => (a.looped_since_poll(), a.poll_finished()),
                 None => (Vec::new(), Vec::new()),
@@ -4318,9 +4373,9 @@ impl Game {
             // Attenuation, Doppler and occlusion must all follow SoundService's
             // chosen listener. Camera motion cannot move a fixed CFrame listener.
             let listener_doc = self.play.as_ref().and_then(|s| s.other_doc.as_ref()).unwrap_or(&self.doc);
-            let (ear, right) = renge_engine::audio_scene::listener_frame(
-                listener_doc, cam, cam_right, self.audio_listener(),
-            );
+            let listener = renge_engine::audio_scene::listener_frame(listener_doc, &camera, self.audio_listener());
+            let ear = listener.pos;
+            let ways = self.sound_ways(now, &listener, &tracks);
             let listener_vel = self.play.as_mut().and_then(|s| {
                 sample_velocity(s.game.last_listener.replace((ear, now)), ear, now)
             });
@@ -4362,8 +4417,9 @@ impl Game {
                         now,
                     );
                     let (groups, s_cfg) =
-                        renge_engine::audio_scene::settings(d, r, ear, right, None);
-                    let occ_raw = if let Some((emit_pos, emit_part)) = emitter {
+                        renge_engine::audio_scene::settings(d, r, &listener, None);
+                    // (Steam Audio knows the way)
+                    let occ_raw = if let (Some((emit_pos, emit_part)), None) = (emitter, &ways) {
                         self.play
                             .as_ref()
                             .map(|ps| ps.physics.acoustic_occlusion(d, ear, emit_pos, emit_part))
@@ -4388,13 +4444,19 @@ impl Game {
                     if let Some(t) = ps.game.tracks.get_mut(&k) {
                         t.last_emitter = emit_pos.map(|p| (p, now));
                     }
-                    let smoothed = ps
-                        .game
-                        .occlusion_ema
-                        .entry(k)
-                        .and_modify(|e| *e += (occ_raw - *e) * 0.25)
-                        .or_insert(occ_raw);
-                    renge_engine::audio_scene::apply_occlusion(&mut settings, *smoothed);
+                    if let Some(ways) = &ways {
+                        if let (Some(place), Some(way)) = (&mut settings.place, ways.get(&k)) {
+                            place.way = *way;
+                        }
+                    } else {
+                        let smoothed = ps
+                            .game
+                            .occlusion_ema
+                            .entry(k)
+                            .and_modify(|e| *e += (occ_raw - *e) * 0.25)
+                            .or_insert(occ_raw);
+                        renge_engine::audio_scene::apply_occlusion(&mut settings, *smoothed);
+                    }
                     if let Some(a) = ps.game.audio.as_mut() {
                         a.configure(k, groups, settings);
                         a.set_volume(k, vol);

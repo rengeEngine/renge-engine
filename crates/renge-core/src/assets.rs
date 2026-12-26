@@ -2149,6 +2149,7 @@ pub fn collect_document_asset_refs(doc: &crate::doc::Document) -> Vec<AssetRef> 
         "Lighting",
         "StarterPlayer",
         "ReplicatedStorage",
+        "ClientAssets",
         "SoundService",
     ];
     for svc_name in priority_services {

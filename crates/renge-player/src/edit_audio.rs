@@ -465,7 +465,7 @@ impl Game {
             Fetch::Ready(bytes) => {
                 let len = Audio::length(&bytes);
                 let (groups, settings) = if is_sound {
-                    renge_engine::audio_scene::settings(&self.doc, r, self.cam.pos, self.cam.right(), None)
+                    renge_engine::audio_scene::settings(&self.doc, r, &crate::play::game::camera_frame(&self.cam), None)
                 } else {
                     (Vec::new(), Default::default())
                 };
@@ -536,8 +536,7 @@ impl Game {
                 let (groups, settings) = renge_engine::audio_scene::settings(
                     &self.doc,
                     r,
-                    self.cam.pos,
-                    self.cam.right(),
+                    &crate::play::game::camera_frame(&self.cam),
                     listener,
                 );
                 let audio = self.edit_audio.audio.get_or_insert_with(Audio::new);
@@ -768,8 +767,7 @@ impl Game {
 
         // 7. Advance preview scrubber & apply live Volume / PlaybackSpeed /
         //    Looped / SoundGroup / SoundEffects / 3D rolloff while previewing.
-        let cam = self.cam.pos;
-        let right = self.cam.right();
+        let camera = crate::play::game::camera_frame(&self.cam);
         if let Some((r, key)) = self
             .edit_audio
             .preview
@@ -796,7 +794,7 @@ impl Game {
             let (vol, speed, looped, _region) = preview_params(&self.doc, r);
             let is_sound = self.doc.class_of(r).as_deref() == Some("Sound");
             let (groups, settings) = if is_sound {
-                renge_engine::audio_scene::settings(&self.doc, r, cam, right, None)
+                renge_engine::audio_scene::settings(&self.doc, r, &camera, None)
             } else {
                 (Vec::new(), Default::default())
             };

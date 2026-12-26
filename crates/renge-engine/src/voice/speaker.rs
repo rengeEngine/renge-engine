@@ -1,6 +1,7 @@
 //! One speaker as a listener hears them: packets come in unevenly, and some
 //! never do; sound goes out steadily.
-use super::up::Up;
+use super::up::{Up, UP};
+use crate::audio_dsp::{InSpaceStream, Place as Spot};
 use super::{codec, Frame, SILENCE};
 use renge_core::mech::*;
 use std::collections::BTreeMap;
@@ -48,6 +49,10 @@ pub struct Speaker {
     pub aim: [f32; 2],
     /// The game's wires take this voice, not the ordinary mix.
     wire: Option<Box<Up>>,
+    /// Where they are, for a voice that comes from somewhere: then `aim` is how
+    /// loud it is there, on both sides.
+    pub spot: Option<Spot>,
+    space: Option<Box<(Up, InSpaceStream)>>,
     /// Seconds of the ordinary mix since a wire last took some.
     unwired: f64,
     sums: Sums,
@@ -153,16 +158,48 @@ impl Speaker {
         })
     }
 
-    /// Adds this speaker to the ordinary mix.
+    /// Adds this speaker to the ordinary mix, if they are nowhere in
+    /// particular.
     pub fn mix(&mut self, out: &mut [[f32; 2]]) {
+        if self.spot.is_none() && !self.wire_has_it(out.len()) {
+            self.play(out);
+        }
+    }
+
+    /// Adds this speaker to `left` and `right` (at 48 kHz) from where they are,
+    /// if they are somewhere.
+    pub fn mix_in_space(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let Some(spot) = self.spot else {
+            self.space = None;
+            return;
+        };
+        if self.wire_has_it(left.len() / UP) {
+            return;
+        }
+        let mut space = self.space.take().unwrap_or_default();
+        let sound: Vec<f32> = left.iter().map(|_| space.0.next(|sound| self.play(sound))[0]).collect();
+        let mut sides = [vec![0.0; sound.len()], vec![0.0; sound.len()]];
+        let [l, r] = &mut sides;
+        space.1.add(&spot, &sound, l, r);
+        self.space = Some(space);
+        for (out, side) in [left, right].into_iter().zip(&sides) {
+            out.iter_mut().zip(side).for_each(|(o, s)| *o += s);
+        }
+        let heard = |side: &[f32]| side.iter().map(|s| (s * s) as f64).sum::<f64>() / UP as f64;
+        self.sums.left += heard(&sides[0]);
+        self.sums.right += heard(&sides[1]);
+    }
+
+    /// Whether a wire took this voice lately, `n` samples of the mix later.
+    fn wire_has_it(&mut self, n: usize) -> bool {
         if self.wire.is_some() {
-            self.unwired += out.len() as f64 / VOICE_RATE as f64;
+            self.unwired += n as f64 / VOICE_RATE as f64;
             if self.unwired < VOICE_WIRE_S {
-                return;
+                return true;
             }
             self.wire = None;
         }
-        self.play(out);
+        false
     }
 
     pub fn wired(&self) -> bool {
@@ -195,8 +232,10 @@ impl Speaker {
                 pair[0] += l;
                 pair[1] += r;
                 self.sums.samples += 1;
-                self.sums.left += (l * l) as f64;
-                self.sums.right += (r * r) as f64;
+                if self.spot.is_none() {
+                    self.sums.left += (l * l) as f64;
+                    self.sums.right += (r * r) as f64;
+                }
                 if s.abs() > 0.01 {
                     self.sums.rises += u32::from(s > 0.0 && !self.sums.positive);
                     self.sums.positive = s > 0.0;

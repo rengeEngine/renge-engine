@@ -408,7 +408,9 @@ mod tests {
         // VoiceChatService.Enabled and VoiceRange, AudioDeviceInput.IsSpeaking)
         let own = api.classes["Shader"].members.len();
         assert_eq!(own, 6);
-        assert_eq!(api.classes.len(), 970 + 1);
+        let services = crate::doc::OWN_SERVICES;
+        assert!(services.iter().all(|c| api.classes[*c].service && !api.classes[*c].creatable));
+        assert_eq!(api.classes.len(), 970 + 1 + services.len());
         assert_eq!(api.count(Property, false), 3909 + own + 3);
         assert_eq!(api.count(Function, false), 3725);
         assert_eq!(api.count(Event, false), 871);

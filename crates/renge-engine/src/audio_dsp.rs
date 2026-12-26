@@ -1,7 +1,11 @@
-//! Stereo DSP graph used by both the device and the silent WAV renderer.
-//! Reverb is a Schroeder approximation, not FMOD's proprietary SFX implementation.
+//! Stereo DSP graph used by both the device and the silent WAV renderer. Where a
+//! sound comes from, what is in its way and long reverbs are Steam Audio's
+//! (crates/renge-steam-audio); without its library sounds are panned left and
+//! right, and reverb is a Schroeder approximation.
+use renge_core::mech::*;
+use renge_steam_audio::{self as steam, Binaural, Block, Reverb, Walls, Way, FRAME};
 use rodio::{ChannelCount, SampleRate, Source};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub const RATE: u32 = 48000;
@@ -14,18 +18,182 @@ pub struct Effect {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub gain: f32,
-    pub pan: Option<f32>,
+    /// None: heard the same on both sides, wherever the listener is.
+    pub place: Option<Place>,
     pub effects: Vec<Effect>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             gain: 1.,
-            pan: None,
+            place: None,
             effects: vec![],
         }
     }
 }
+/// Where a sound is for its listener.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    /// In the listener's space (+X right, +Y up, -Z ahead), one long.
+    pub direction: [f32; 3],
+    /// 0: everywhere at once (the listener is in it), 1: all of it from there.
+    pub blend: f32,
+    pub way: Way,
+    /// How much of it a room gets to answer, past its own gain: its volume and
+    /// its groups' (audio.rs `configure`).
+    pub send: f32,
+}
+
+impl Place {
+    /// `at` in the listener's space, in studs.
+    pub fn new(at: glam::Vec3) -> Self {
+        // (right at the ear there is no direction: ahead, and none of it)
+        let direction = at.try_normalize().unwrap_or(glam::Vec3::NEG_Z);
+        Self { direction: direction.to_array(), blend: (at.length() / SOUND_NEAR).min(1.0), way: Way::CLEAR, send: 1.0 }
+    }
+
+    /// Equal power, left and right.
+    fn pan(&self) -> [f32; 2] {
+        let angle = ((self.direction[0] * self.blend).clamp(-1., 1.) + 1.) * std::f32::consts::FRAC_PI_4;
+        [angle.cos(), angle.sin()]
+    }
+}
+
+/// Sound is for loudspeakers: no HRTF, which is made for one ear each.
+static SPEAKERS: AtomicBool = AtomicBool::new(false);
+
+/// The player's choice (Settings > Audio > 3D sound for headphones).
+pub fn set_headphones(on: bool) {
+    SPEAKERS.store(!on, Ordering::Relaxed);
+}
+
+pub fn headphones() -> bool {
+    !SPEAKERS.load(Ordering::Relaxed)
+}
+
+/// Puts one sound where it is, a block at a time.
+#[derive(Default)]
+pub struct InSpace {
+    walls: Option<Walls>,
+    binaural: Option<Binaural>,
+    /// The panning at the end of the last block.
+    pan: Option<[f32; 2]>,
+}
+
+impl InSpace {
+    /// `sound` is what is left of it past the walls afterwards.
+    pub fn apply(&mut self, place: &Place, sound: &mut Block, out: &mut [Block; 2]) {
+        // (loaded before the device opens; this thread doesn't wait for it)
+        let phonon = steam::ready();
+        if let Some(p) = phonon.filter(|_| self.walls.is_some() || place.way != Way::CLEAR) {
+            if self.walls.is_none() {
+                self.walls = Walls::new(p);
+            }
+            if let Some(walls) = &mut self.walls {
+                let from = *sound;
+                walls.apply(place.way, &from, sound);
+            }
+        }
+        if let Some(p) = phonon.filter(|_| headphones()) {
+            if self.binaural.is_none() {
+                self.binaural = Binaural::new(p);
+            }
+            if let Some(b) = &mut self.binaural {
+                b.apply(place.direction, place.blend, sound, out);
+                out.iter_mut().flatten().for_each(|s| *s *= SOUND_HRTF_LEVEL);
+                self.pan = None;
+                return;
+            }
+        }
+        self.binaural = None;
+        let to = place.pan();
+        let from = self.pan.replace(to).unwrap_or(to);
+        for (side, out) in out.iter_mut().enumerate() {
+            for (i, (o, s)) in out.iter_mut().zip(sound.iter()).enumerate() {
+                *o = s * (from[side] + (to[side] - from[side]) * (i + 1) as f32 / FRAME as f32);
+            }
+        }
+    }
+
+    /// What still rings after the sound; false: nothing.
+    pub fn tail(&mut self, out: &mut [Block; 2]) -> bool {
+        let rings = self.binaural.as_mut().is_some_and(|b| b.tail(out));
+        if rings {
+            out.iter_mut().flatten().for_each(|s| *s *= SOUND_HRTF_LEVEL);
+        }
+        rings
+    }
+}
+
+/// [`InSpace`] for a caller with blocks of any length, one block late.
+#[derive(Default)]
+pub struct InSpaceStream {
+    space: InSpace,
+    waiting: Vec<f32>,
+    ready: std::collections::VecDeque<[f32; 2]>,
+    started: bool,
+}
+
+impl InSpaceStream {
+    /// Adds `sound`, put in its place, to `left` and `right` (as long as it).
+    pub fn add(&mut self, place: &Place, sound: &[f32], left: &mut [f32], right: &mut [f32]) {
+        if !std::mem::replace(&mut self.started, true) {
+            self.ready.extend([[0.0; 2]; FRAME - 1]);
+        }
+        self.waiting.extend_from_slice(sound);
+        let mut out = [[0.0; FRAME]; 2];
+        let whole = self.waiting.len() / FRAME * FRAME;
+        for block in self.waiting[..whole].chunks_exact(FRAME) {
+            let mut block: Block = block.try_into().unwrap();
+            self.space.apply(place, &mut block, &mut out);
+            self.ready.extend((0..FRAME).map(|i| [out[0][i], out[1][i]]));
+        }
+        self.waiting.drain(..whole);
+        for ((l, r), [a, b]) in left.iter_mut().zip(right).zip(self.ready.drain(..sound.len())) {
+            *l += a;
+            *r += b;
+        }
+    }
+}
+
+/// Steam Audio's reverb on both sides, one block late.
+struct LongReverb {
+    sides: [Reverb; 2],
+    sound: [Block; 2],
+    out: [Block; 2],
+    at: usize,
+}
+
+impl LongReverb {
+    fn new() -> Option<Box<Self>> {
+        let p = steam::ready()?;
+        Some(Box::new(Self {
+            sides: [Reverb::new(p)?, Reverb::new(p)?],
+            sound: [[0.0; FRAME]; 2],
+            out: [[0.0; FRAME]; 2],
+            at: 0,
+        }))
+    }
+
+    fn process(&mut self, x: [f32; 2], seconds: f32) -> [f32; 2] {
+        let wet = [self.out[0][self.at], self.out[1][self.at]];
+        for c in 0..2 {
+            self.sound[c][self.at] = x[c];
+        }
+        self.at += 1;
+        if self.at == FRAME {
+            self.at = 0;
+            let level = crate::runtime::domains::media::dsp::interp(&REVERB_LEVEL, seconds);
+            for c in 0..2 {
+                // (air takes the high part first)
+                self.sides[c].apply([seconds, seconds, seconds * 0.7], &self.sound[c], &mut self.out[c]);
+                self.out[c].iter_mut().for_each(|s| *s *= level);
+            }
+        }
+        wet
+    }
+}
+
 pub type Control = Arc<Mutex<Settings>>;
 pub fn db(v: f32) -> f32 {
     10f32.powf(v / 20.)
@@ -57,6 +225,7 @@ struct State {
     low: [f32; 2],
     high: [f32; 2],
     phase: f32,
+    long: Option<Box<LongReverb>>,
 }
 impl State {
     fn new(spec: Effect) -> Self {
@@ -76,6 +245,7 @@ impl State {
             low: [0.; 2],
             high: [0.; 2],
             phase: 0.,
+            long: None,
         }
     }
     fn process(&mut self, mut x: [f32; 2]) -> [f32; 2] {
@@ -96,6 +266,15 @@ impl State {
             "ReverbSoundEffect" => {
                 let dry = db(v(4, -6.));
                 let wet = db(v(3, -6.));
+                if v(0, 1.) >= REVERB_LONG_S {
+                    if self.long.is_none() {
+                        self.long = LongReverb::new();
+                    }
+                    if let Some(long) = &mut self.long {
+                        let y = long.process(x, v(0, 1.));
+                        return [x[0] * dry + y[0] * wet, x[1] * dry + y[1] * wet];
+                    }
+                }
                 let mut sum = [0.; 2];
                 for (i, t) in [0.0297, 0.0371, 0.0411, 0.0437].iter().enumerate() {
                     let n = (*t * RATE as f32 * (0.7 + 0.3 * v(1, 1.).clamp(0., 1.))) as usize;
@@ -301,13 +480,21 @@ impl<S: Source> Source for Resample<S> {
     }
 }
 
-/// Always stereo/48 kHz. A bus remains alive when its input mixer is empty.
+/// Always stereo/48 kHz, made in blocks of [`FRAME`]. A bus remains alive when
+/// its input mixer is empty.
 pub struct Process<S> {
     inner: S,
     control: Control,
     settings: Settings,
     states: Vec<State>,
-    right: Option<f32>,
+    space: InSpace,
+    room: Option<Arc<crate::acoustics::RoomBus>>,
+    out: Box<[Block; 2]>,
+    /// The next sample of `out`, of both sides together.
+    at: usize,
+    /// The gain at the end of the last block.
+    gain: Option<f32>,
+    ended: bool,
     frames: u32,
     continuous: bool,
     key: Option<u64>,
@@ -321,7 +508,12 @@ impl<S> Process<S> {
             control,
             settings: Settings::default(),
             states: vec![],
-            right: None,
+            space: InSpace::default(),
+            room: None,
+            out: Box::new([[0.; FRAME]; 2]),
+            at: FRAME * 2,
+            gain: None,
+            ended: false,
             frames: 0,
             continuous,
             key: None,
@@ -333,79 +525,128 @@ impl<S> Process<S> {
         self.key = Some(key);
         self
     }
+    /// The room that answers this sound.
+    pub fn in_room(mut self, room: Arc<crate::acoustics::RoomBus>) -> Self {
+        self.room = Some(room);
+        self
+    }
+    fn follow_settings(&mut self) {
+        let settings = {
+            let now = self.control.lock().unwrap();
+            if *now == self.settings {
+                return;
+            }
+            now.clone()
+        };
+        if settings.effects != self.settings.effects {
+            let mut old = std::mem::take(&mut self.states);
+            self.states = settings
+                .effects
+                .iter()
+                .map(|e| {
+                    if let Some(i) = old
+                        .iter()
+                        .position(|s| s.spec.id == e.id && s.spec.kind == e.kind)
+                    {
+                        let mut state = old.remove(i);
+                        state.spec = e.clone();
+                        state
+                    } else {
+                        State::new(e.clone())
+                    }
+                })
+                .collect();
+        }
+        self.settings = settings;
+    }
+}
+impl<S: Source> Process<S> {
+    /// Makes the next block; false at the end.
+    fn fill(&mut self) -> bool {
+        self.follow_settings();
+        let mut read = 0;
+        while read < FRAME && !self.ended {
+            let left = match self.inner.next() {
+                Some(s) => s,
+                None if self.continuous => 0.,
+                None => {
+                    self.ended = true;
+                    break;
+                }
+            };
+            let mut x = [left, self.inner.next().unwrap_or(0.)];
+            for s in &mut self.states {
+                x = s.process(x);
+            }
+            self.out[0][read] = x[0];
+            self.out[1][read] = x[1];
+            read += 1;
+        }
+        let to = self.settings.gain;
+        if read == 0 {
+            if !self.space.tail(&mut self.out) {
+                return false;
+            }
+        } else {
+            self.out[0][read..].fill(0.);
+            self.out[1][read..].fill(0.);
+            if let Some(place) = self.settings.place {
+                let mut mono: Block = std::array::from_fn(|i| (self.out[0][i] + self.out[1][i]) * 0.5);
+                self.space.apply(&place, &mut mono, &mut self.out);
+                if let Some(room) = self.room.as_ref().filter(|r| r.on()) {
+                    room.add(&mono, to * place.send);
+                }
+            }
+        }
+        // (glides: a step in the gain is a click)
+        let from = self.gain.replace(to).unwrap_or(to);
+        for side in self.out.iter_mut() {
+            for (i, s) in side.iter_mut().enumerate() {
+                *s *= if from == to { to } else { from + (to - from) * (i + 1) as f32 / FRAME as f32 };
+                self.energy += (*s as f64).powi(2);
+                self.peak = self.peak.max(s.abs());
+            }
+        }
+        self.frames += FRAME as u32;
+        if self.frames >= RATE {
+            self.report();
+            self.frames = 0;
+            self.energy = 0.;
+            self.peak = 0.;
+        }
+        true
+    }
+    /// RENGE_AUDIO_RMS=FILE: how loud each sound was, about once a second.
+    fn report(&self) {
+        if let (Some(key), Some(path)) = (self.key, std::env::var_os("RENGE_AUDIO_RMS")) {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                let _ = writeln!(
+                    f,
+                    "key={key} frames={} rms={} peak={} gain={} place={:?} effects={:?}",
+                    self.frames,
+                    (self.energy / (2. * self.frames as f64)).sqrt(),
+                    self.peak,
+                    self.settings.gain,
+                    self.settings.place,
+                    self.settings.effects
+                );
+            }
+        }
+    }
 }
 impl<S: Source> Iterator for Process<S> {
     type Item = f32;
     fn next(&mut self) -> Option<f32> {
-        if let Some(r) = self.right.take() {
-            return Some(r);
-        }
-        if self.frames % 128 == 0 {
-            let settings = self.control.lock().unwrap().clone();
-            if settings.effects != self.settings.effects {
-                let mut old = std::mem::take(&mut self.states);
-                self.states = settings
-                    .effects
-                    .iter()
-                    .map(|e| {
-                        if let Some(i) = old
-                            .iter()
-                            .position(|s| s.spec.id == e.id && s.spec.kind == e.kind)
-                        {
-                            let mut state = old.remove(i);
-                            state.spec = e.clone();
-                            state
-                        } else {
-                            State::new(e.clone())
-                        }
-                    })
-                    .collect();
+        if self.at >= FRAME * 2 {
+            if !self.fill() {
+                return None;
             }
-            self.settings = settings;
+            self.at = 0;
         }
-        let left = match self.inner.next() {
-            Some(s) => s,
-            None if self.continuous => 0.,
-            None => return None,
-        };
-        let mut x = [left, self.inner.next().unwrap_or(0.)];
-        for s in &mut self.states {
-            x = s.process(x);
-        }
-        if let Some(pan) = self.settings.pan {
-            let mono = (x[0] + x[1]) * 0.5;
-            let angle = (pan.clamp(-1., 1.) + 1.) * std::f32::consts::FRAC_PI_4;
-            x = [mono * angle.cos(), mono * angle.sin()];
-        }
-        x = x.map(|s| s * self.settings.gain);
-        self.energy += x.iter().map(|s| (*s as f64).powi(2)).sum::<f64>();
-        self.peak = self.peak.max(x[0].abs()).max(x[1].abs());
-        if self.frames % RATE == RATE - 1 {
-            if let (Some(key), Some(path)) = (self.key, std::env::var_os("RENGE_AUDIO_RMS")) {
-                use std::io::Write;
-                if let Ok(mut f) = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(path)
-                {
-                    let _ = writeln!(
-                        f,
-                        "key={key} frames={} rms={} peak={} gain={} pan={:?} effects={:?}",
-                        self.frames + 1,
-                        (self.energy / (2. * RATE as f64)).sqrt(),
-                        self.peak,
-                        self.settings.gain,
-                        self.settings.pan,
-                        self.settings.effects
-                    );
-                }
-            }
-            self.energy = 0.;
-            self.peak = 0.;
-        }
-        self.frames = self.frames.wrapping_add(1);
-        self.right = Some(x[1]);
-        Some(x[0])
+        let s = self.out[self.at & 1][self.at >> 1];
+        self.at += 1;
+        Some(s)
     }
 }
 impl<S: Source> Source for Process<S> {
@@ -440,6 +681,29 @@ mod tests {
         assert!((rolloff(3, 60., 6., 120., 1.) - 0.1).abs() < 1e-6);
         assert!((rolloff(2, 63., 6., 120., 1.) - 0.25).abs() < 1e-6);
     }
+    /// Whatever the lengths it comes in, the same sound comes out.
+    #[test]
+    fn a_sound_in_space_does_not_depend_on_how_it_is_cut() {
+        steam::get();
+        let sound: Vec<f32> = (0..6000).map(|i| (i as f32 * 0.07).sin() * 0.5).collect();
+        let place = Place::new(glam::Vec3::X * 30.0);
+        let play = |lengths: &[usize]| {
+            let (mut stream, mut l, mut r) = (InSpaceStream::default(), vec![0.0; 6000], vec![0.0; 6000]);
+            let (mut at, mut k) = (0, 0);
+            while at < sound.len() {
+                let to = (at + lengths[k % lengths.len()]).min(sound.len());
+                stream.add(&place, &sound[at..to], &mut l[at..to], &mut r[at..to]);
+                (at, k) = (to, k + 1);
+            }
+            [l, r]
+        };
+        let whole = play(&[6000]);
+        assert_eq!(whole, play(&[480]));
+        assert_eq!(whole, play(&[1, 255, 256, 700, 3]));
+        let loud = |side: &[f32]| side.iter().map(|x| x * x).sum::<f32>();
+        assert!(loud(&whole[1]) > loud(&whole[0]) * 1.5, "from the right");
+    }
+
     #[test]
     fn audio_echo_impulse() {
         let mut s = State::new(Effect {

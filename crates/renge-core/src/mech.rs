@@ -195,6 +195,10 @@ pub const ALWAYS_SERVICES: &[&str] = &[
     "ReplicatedStorage",
     "ServerScriptService",
     "ServerStorage",
+    // (the engine's own, doc::OWN_SERVICES)
+    "SharedCode",
+    "ClientCode",
+    "ClientAssets",
     "StarterGui",
     "StarterPack",
     "StarterPlayer",
@@ -2007,3 +2011,45 @@ pub const MOTION_GRASS_REACH: f32 = 48.0;
 pub const MOTION_DEPTH_SLACK: f32 = 0.0005;
 /// The movement (in pictures) of what wasn't in the last picture at all.
 pub const MOTION_UNSEEN: f32 = 2.0;
+
+// ---- Sound in space (renge-engine audio_dsp.rs, acoustics.rs; docs/AUDIO.md) ----
+/// Studs in a metre, for Steam Audio: SoundService.DistanceFactor's default.
+pub const SOUND_STUDS_PER_M: f32 = 3.33;
+/// Loudness of a sound put in a direction by HRTF, so that both ears together
+/// get what panning it left and right gave them (measured over 64 directions).
+pub const SOUND_HRTF_LEVEL: f32 = 0.845;
+/// Closer than this, in studs, a sound is less and less on one side.
+pub const SOUND_NEAR: f32 = 4.0;
+/// Points looked for on each sound, and how big it is, in studs: how softly it
+/// goes behind a corner.
+pub const SOUND_WAY_POINTS: i32 = 16;
+pub const SOUND_SIZE: f32 = 1.0;
+/// How far outside its own part a sound is looked for, in studs.
+pub const SOUND_OUT_OF_PART: f32 = 0.25;
+/// Seconds in which the way to a sound opens or closes by two thirds.
+pub const SOUND_WAY_S: f32 = 0.06;
+/// Seconds between two looks at what is in the way; a new sound is looked at at once.
+pub const SOUND_WAYS_S: f64 = 1.0 / 30.0;
+/// Surfaces this far from the listener are in the way of sound, in studs…
+pub const SOUND_SURFACES_RANGE: f32 = 256.0;
+/// …if they are this big in two directions (the rest is too small to matter),
+/// and no more than this many of them, the closest first.
+pub const SOUND_SURFACE_MIN: f32 = 2.0;
+pub const SOUND_SURFACES_MAX: usize = 4096;
+/// Seconds between two looks at which surfaces there are.
+pub const SOUND_SURFACES_S: f64 = 0.25;
+/// Rooms (SoundService.AcousticSimulationEnabled): seconds between two looks,
+/// rays each, how often one bounces, and the longest echo.
+pub const ROOM_S: f64 = 0.1;
+pub const ROOM_RAYS: i32 = 2048;
+pub const ROOM_BOUNCES: i32 = 24;
+pub const ROOM_ECHO_S: f32 = 1.5;
+pub const ROOM_THREADS: i32 = 2;
+/// How loud a room answers.
+pub const ROOM_LEVEL: f32 = 1.0;
+/// Reverbs that ring shorter than this, in seconds, are the engine's own:
+/// Steam Audio's starts after 60 ms, which is an echo in a small room.
+pub const REVERB_LONG_S: f32 = 0.5;
+/// Loudness of Steam Audio's reverb by its seconds, so that it is as loud as
+/// the engine's own (their energies, measured).
+pub const REVERB_LEVEL: [(f32, f32); 4] = [(0.5, 4.35), (1.5, 2.45), (3.0, 1.8), (7.0, 1.21)];

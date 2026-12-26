@@ -654,6 +654,10 @@ pub fn folder_icon_rgb(c: rbx_dom_weak::types::Color3) -> [u8; 3] {
     })
 }
 
+/// The engine's own services, beside ServerCode and ServerAssets
+/// (docs/SERVICES.md): their classes have the names a person reads.
+pub const OWN_SERVICES: [&str; 3] = ["SharedCode", "ClientCode", "ClientAssets"];
+
 pub fn db() -> &'static rbx_reflection::ReflectionDatabase<'static> {
     // Studio 0.750. Keep descriptors even when the editor beta is off:
     // opening and saving a place must not strip a newer component.
@@ -684,6 +688,12 @@ pub fn db() -> &'static rbx_reflection::ReflectionDatabase<'static> {
         // The engine's own class for game shaders (shader_class.rs).
         let shader = crate::shader_class::descriptor();
         db.classes.entry(shader.name).or_insert(shader);
+        for name in OWN_SERVICES {
+            let mut service = ClassDescriptor::new(name);
+            service.superclass = Some("Instance");
+            service.tags.extend([ClassTag::NotCreatable, ClassTag::Service]);
+            db.classes.entry(service.name).or_insert(service);
+        }
         // The bundled database predates Folder.IconTint. Binary property
         // columns fill omitted values from the class default (Studio 0.750).
         if let Some(folder) = db.classes.get_mut("Folder") {

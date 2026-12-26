@@ -42,20 +42,21 @@ if [ "$UNIVERSAL" = 1 ]; then
             "target/x86_64-apple-darwin/release/$p" \
             -output "$APP/Contents/MacOS/$p"
     done
-    # (Valve's library already holds both architectures)
-    STEAM=target/aarch64-apple-darwin/release/libsteam_api.dylib
+    # (Valve's libraries already hold both architectures)
+    BUILT=target/aarch64-apple-darwin/release
 else
     ARCH=$(uname -m)
     cargo build --workspace --release --locked
     # (exported games are made from the player)
     cp target/release/renge-engine target/release/renge-player "$APP/Contents/MacOS/"
-    STEAM=target/release/libsteam_api.dylib
+    BUILT=target/release
 fi
 # (changed bytes need a new signature; exported games get this player as it is)
 tools/plain-paths.sh "$APP/Contents/MacOS/renge-engine" "$APP/Contents/MacOS/renge-player"
 codesign --force --sign - "$APP/Contents/MacOS/renge-engine" "$APP/Contents/MacOS/renge-player"
-# The binary looks for Steam's library beside itself.
-cp "$STEAM" "$APP/Contents/MacOS/"
+# The binary looks for Steam's library and Steam Audio beside itself.
+cp "$BUILT/libsteam_api.dylib" "$BUILT/libphonon.dylib" "$APP/Contents/MacOS/"
+cp crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt "$APP/Contents/Resources/"
 
 # Data files read at run time (platform::resource).
 cp api-dump.json "$APP/Contents/Resources/"
@@ -80,7 +81,7 @@ sed "s/@VERSION@/${VERSION%%[-+]*}/g" tools/macos/Info.plist > "$APP/Contents/In
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 # Players for the other systems, to export games for them.
-tools/players.sh keep macOS "$APP/Contents/MacOS/renge-player" "$APP/Contents/MacOS/libsteam_api.dylib"
+tools/players.sh keep macOS "$APP/Contents/MacOS/renge-player" "$APP/Contents/MacOS/libsteam_api.dylib" "$APP/Contents/MacOS/libphonon.dylib"
 tools/players.sh give macOS "$APP/Contents/Resources"
 
 # Ad-hoc signature: required to run on Apple Silicon; no Apple ID involved.

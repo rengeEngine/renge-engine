@@ -156,6 +156,14 @@ pub fn settings(
                         changed.settings = Some(MenuSettings { volume: volume / 100.0, ..now });
                     }
                 });
+                let mut headphones = now.headphones;
+                row(ui, "3D sound for headphones", "Turn it off if you play on loudspeakers.", |ui| {
+                    let r = toggle(ui, &mut headphones);
+                    rects.insert("headphones", r.rect);
+                    if r.clicked() {
+                        changed.settings = Some(MenuSettings { headphones, ..now });
+                    }
+                });
             }
             SettingsTab::Voice => {
                 if let Some((voice, keep)) = voice {

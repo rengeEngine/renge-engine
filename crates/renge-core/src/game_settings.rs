@@ -17,6 +17,8 @@ pub struct GameSettings {
     /// MouseSensitivity.
     pub sensitivity: Option<f64>,
     pub inverted: Option<bool>,
+    /// 3D sound made for headphones; false for loudspeakers.
+    pub headphones: Option<bool>,
     pub voice: VoiceSettings,
 }
 

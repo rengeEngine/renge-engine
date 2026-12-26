@@ -130,6 +130,7 @@ for _, player in Players:GetPlayers() do task.spawn(watch, player) end
 
 ### Good to know
 
+- With a range, a voice comes from where its speaker stands ([AUDIO.md](AUDIO.md)).
 - Sound goes to the host's computer and from there only to those who may hear it.
   It is never saved, not even by `RENGE_AUDIO_CAPTURE`.
 - A listener hears at most 8 people at once, the nearest ones.

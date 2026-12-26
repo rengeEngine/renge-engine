@@ -64,7 +64,7 @@ refresh() {
 
 if [ "$uninstall" = 1 ]; then
     rm -f "$bindir/renge-engine" "$appdir/renge-engine.desktop"
-    rm -f "$libdir/renge-engine" "$libdir/renge-player" "$libdir/libsteam_api.so" "$libdir/api-dump.json"
+    rm -f "$libdir/renge-engine" "$libdir/renge-player" "$libdir/libsteam_api.so" "$libdir/libphonon.so" "$libdir/STEAM-AUDIO-LICENSE.txt" "$libdir/api-dump.json"
     rm -rf "${libdir:?}/plugins" "${libdir:?}/players" "${libdir:?}/materials"
     rmdir "$libdir" 2>/dev/null || true
     for s in $sizes; do rm -f "$icondir/${s}x${s}/apps/renge-engine.png"; done
@@ -113,6 +113,15 @@ steam="$(dirname "$bin")/libsteam_api.so"
 if [ -f "$steam" ]; then
     install -m 755 "$steam" "$libdir/libsteam_api.so.new"
     mv -f "$libdir/libsteam_api.so.new" "$libdir/libsteam_api.so"
+fi
+# Steam Audio, for 3D sound. (There is none for ARM.)
+sound="$(dirname "$bin")/libphonon.so"
+if [ -f "$sound" ]; then
+    install -m 755 "$sound" "$libdir/libphonon.so.new"
+    mv -f "$libdir/libphonon.so.new" "$libdir/libphonon.so"
+    license="$repo/STEAM-AUDIO-LICENSE.txt"
+    [ -f "$license" ] || license="$repo/crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt"
+    install -m 644 "$license" "$libdir/STEAM-AUDIO-LICENSE.txt"
 fi
 install -m 644 "$repo/api-dump.json" "$libdir/api-dump.json"
 rm -rf "$libdir/plugins"

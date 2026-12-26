@@ -72,6 +72,9 @@ const NOT_REPLICATED_PROPS: &[(&str, &str)] = &[
 const REPLICATED_SERVICES: &[&str] = &[
     "Workspace",
     "ReplicatedStorage",
+    "SharedCode",
+    "ClientCode",
+    "ClientAssets",
     "ReplicatedFirst",
     "Lighting",
     "Players",

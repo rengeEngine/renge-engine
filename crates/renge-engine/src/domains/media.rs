@@ -453,7 +453,7 @@ pub struct Media {
     /// AudioStreamReader -> frames received from its Input and not yet Read.
     readers: HashMap<Ref, Ring>,
     /// (emitter, listener) → the L/R gains the last block ended on.
-    pans: HashMap<(Ref, Ref), (f32, f32)>,
+    pans: HashMap<(Ref, Ref), (f32, crate::audio_dsp::InSpaceStream)>,
     access: HashMap<Ref, Vec<i64>>,
     carry: f64,
     actions: Vec<Action>,
@@ -3962,34 +3962,30 @@ fn render_listener(ctx: &mut Ctx, li: Ref) -> mlua::Result<Option<Buf>> {
     let emitters = ctx.emitters;
     for &em in emitters {
         let a = audibility(lua, em, li)?;
-        let target = match frame_cached(ctx, em)? {
+        let (target, place) = match frame_cached(ctx, em)? {
             Some(fe) if a > 0.0 => {
-                let local = fl.inverse().apply(fe.pos);
-                let (pl, pr) = dsp::pan(local.x, local.length());
-                (a * pl, a * pr)
+                let local = fl.to_local_point(fe.pos);
+                let blend = dsp::near(local.length());
+                (a, crate::audio_dsp::Place { blend, ..crate::audio_dsp::Place::new(local) })
             }
-            _ => (0.0, 0.0),
+            _ => (0.0, crate::audio_dsp::Place::new(glam::Vec3::NEG_Z)),
         };
-        let from = media(lua)?.pans.get(&(em, li)).copied();
-        if target == (0.0, 0.0) && from.is_none_or(|f| f == (0.0, 0.0)) {
-            media(lua)?.pans.remove(&(em, li));
+        let kept = media(lua)?.pans.remove(&(em, li));
+        if target == 0.0 && kept.as_ref().is_none_or(|(from, _)| *from == 0.0) {
             continue;
         }
-        let Some(x) = in_mix(ctx, em, "Input")? else {
-            media(lua)?.pans.remove(&(em, li));
-            continue;
-        };
+        let Some(x) = in_mix(ctx, em, "Input")? else { continue };
         // A source that just started begins at its gain; one already heard glides.
-        let from = from.unwrap_or(target);
-        media(lua)?.pans.insert((em, li), target);
-        let mono = dsp::convert(&x, 1);
-        let o = out.get_or_insert_with(|| dsp::silence(2, ctx.n));
-        let n = mono[0].len().max(1) as f32;
-        for (i, s) in mono[0].iter().enumerate() {
-            let k = (i + 1) as f32 / n;
-            o[0][i] += s * (from.0 + (target.0 - from.0) * k);
-            o[1][i] += s * (from.1 + (target.1 - from.1) * k);
+        let (from, mut space) = kept.unwrap_or_else(|| (target, Default::default()));
+        let mut mono = dsp::convert(&x, 1).swap_remove(0);
+        let n = mono.len().max(1) as f32;
+        for (i, s) in mono.iter_mut().enumerate() {
+            *s *= from + (target - from) * (i + 1) as f32 / n;
         }
+        let o = out.get_or_insert_with(|| dsp::silence(2, ctx.n));
+        let (left, right) = o.split_at_mut(1);
+        space.add(&place, &mono, &mut left[0], &mut right[0]);
+        media(lua)?.pans.insert((em, li), (target, space));
     }
     Ok(out)
 }

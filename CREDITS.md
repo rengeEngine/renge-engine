@@ -14,6 +14,13 @@ authors, under [GPL-3.0-only](LICENSE). It was changed in December 2026;
 | [SignalPlus](https://github.com/AlexanderLindholt/SignalPlus), © Alexander Lindholt | MIT | the starter game's `Signal.luau` |
 | [Vide](https://github.com/centau/vide), © centau | MIT | the starter game's `Vide` |
 
+## Libraries beside the program
+
+| What | License | Where |
+|---|---|---|
+| [Steam Audio](https://valvesoftware.github.io/steam-audio/) 4.8.1, © Valve Corporation | [Apache-2.0, with parts by others under theirs](crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt) | taken from Valve's release by `crates/renge-steam-audio/build.rs`, unchanged |
+| Steamworks, © Valve Corporation | Valve's own, not free software | [multiplayer over Steam](docs/STEAM.md) |
+
 ## Art, sounds and fonts
 
 | What | License | Where |

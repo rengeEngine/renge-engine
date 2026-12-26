@@ -18,6 +18,7 @@ const GUIDES: &[(&str, &str, &str)] = &[
     ("Services and their names", "SERVICES.md", include_str!("../docs/SERVICES.md")),
     ("Classes in scripts", "CLASSES.md", include_str!("../docs/CLASSES.md")),
     ("Moving players", "MOVEMENT.md", include_str!("../docs/MOVEMENT.md")),
+    ("Sound", "AUDIO.md", include_str!("../docs/AUDIO.md")),
     ("Animation", "ANIMATION.md", include_str!("../docs/ANIMATION.md")),
     ("Your own assets", "CUSTOM-ASSETS.md", include_str!("../docs/CUSTOM-ASSETS.md")),
     ("Materials", "MATERIALS.md", include_str!("../docs/MATERIALS.md")),

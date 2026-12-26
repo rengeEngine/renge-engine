@@ -99,6 +99,15 @@ fn part_size(d: &Document, r: Ref) -> Option<Vec3> {
     }
 }
 
+/// Something sound bounces off and goes through (`Physics::sound_surfaces`).
+#[derive(Clone)]
+pub struct SoundSurface {
+    pub shape: rp::SharedShape,
+    pub pose: rp::Pose,
+    /// PhysicalProperties.AcousticAbsorption, 0 to 1.
+    pub absorption: f32,
+}
+
 /// The PhysicalProperties a part simulates with.
 pub fn phys_props(d: &Document, r: Ref) -> PhysicalProperties {
     if let Some(Variant::PhysicalProperties(rbx_dom_weak::types::PhysicalProperties::Custom(c))) =
@@ -7429,6 +7438,54 @@ impl Physics {
         };
         let absorption = phys_props(doc, hit_part).acoustic_absorption;
         (0.35 + 0.65 * absorption.clamp(0.0, 1.0)).clamp(0.25, 1.0)
+    }
+
+    /// The surfaces near `at` that sound meets: what can be bumped into, but for
+    /// characters. No more than `max`, the closest.
+    pub fn sound_surfaces(&self, doc: &Document, at: Vec3, range: f32, smallest: f32, max: usize) -> Vec<SoundSurface> {
+        let area = rp::Aabb::new(rv(at - Vec3::splat(range)), rv(at + Vec3::splat(range)));
+        let keep = |h: rp::ColliderHandle, _: &rp::Collider| {
+            self.by_collider.get(&h).is_none_or(|r| !self.skip.contains(r) && !self.hums.of_part.contains_key(r))
+        };
+        let qp = self.world.query_pipeline_with_filter(rp::QueryFilter::default().exclude_sensors().predicate(&keep));
+        let mut found: Vec<(f32, rp::ColliderHandle, &rp::Collider)> = qp
+            .intersect_aabb_conservative(area)
+            .filter_map(|(h, c)| {
+                let b = c.shape().compute_local_aabb();
+                let mut size = [b.maxs.x - b.mins.x, b.maxs.y - b.mins.y, b.maxs.z - b.mins.z];
+                size.sort_by(f32::total_cmp);
+                let away = rapier3d::parry::query::PointQuery::distance_to_local_point(&c.compute_aabb(), rv(at), true);
+                (size[1] >= smallest && away <= range).then_some((away, h, c))
+            })
+            .collect();
+        // (always in the same order, so that nothing new looks like nothing new)
+        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.into_raw_parts().cmp(&b.1.into_raw_parts())));
+        found.truncate(max);
+        found.sort_unstable_by_key(|(_, h, _)| h.into_raw_parts());
+        found
+            .into_iter()
+            .map(|(_, h, c)| SoundSurface {
+                shape: c.shared_shape().clone(),
+                pose: *c.position(),
+                absorption: self.by_collider.get(&h).map_or(0.5, |r| phys_props(doc, *r).acoustic_absorption.clamp(0.0, 1.0)),
+            })
+            .collect()
+    }
+
+    /// Where a sound at `to` inside `part` comes out of it on its way to
+    /// `ear`, `out` further: its own part doesn't muffle it.
+    pub fn sound_leaves(&self, ear: Vec3, to: Vec3, part: Ref, out: f32) -> Vec3 {
+        let Some(c) = self.parts.get(&part).and_then(|p| self.world.colliders.get(p.collider)) else { return to };
+        let away = to - ear;
+        let len = away.length();
+        if len <= out {
+            return ear;
+        }
+        let ray = rp::Ray::new(rv(ear), rv(away / len));
+        match rp::RayCast::cast_ray(c.shape(), c.position(), &ray, len, true) {
+            Some(at) => ear + away / len * (at - out).max(0.0),
+            None => to,
+        }
     }
 
     pub fn find_floor<S: std::hash::BuildHasher>(&self, root: Vec3, rot: Quat, sh: &HumShape, had_floor: bool, own: &std::collections::HashSet<Ref, S>) -> Option<HumFloor> {

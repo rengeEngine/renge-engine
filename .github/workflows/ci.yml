@@ -154,7 +154,7 @@ jobs:
         run: |
           $d = "dist/renge-engine-windows-x64"
           New-Item -ItemType Directory -Force $d | Out-Null
-          Copy-Item target/release/renge-engine.exe, target/release/renge-player.exe, target/release/steam_api64.dll, api-dump.json, LICENSE, README.md $d
+          Copy-Item target/release/renge-engine.exe, target/release/renge-player.exe, target/release/steam_api64.dll, target/release/phonon.dll, crates/renge-steam-audio/STEAM-AUDIO-LICENSE.txt, api-dump.json, LICENSE, README.md $d
           Copy-Item tools/windows/install.ps1, tools/windows/install.cmd, tools/windows/uninstall.cmd $d
           if (Test-Path plugins) { Copy-Item -Recurse plugins "$d\plugins" }
           Compress-Archive -Path $d -DestinationPath dist/renge-engine-windows-x64.zip

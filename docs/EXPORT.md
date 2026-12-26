@@ -26,6 +26,7 @@ What you fill in is saved with the place, as attributes of `DefaultUI`.
 | `Data/Engine.pak` | The engine's own materials. |
 | `Data/ENGINE-LICENSE.txt` | The engine's license, which has to stay readable. |
 | `steam_api64.dll` or its like | Steam's library. |
+| `phonon.dll` or its like | [Steam Audio](AUDIO.md), for 3D sound. Its license is `Data/STEAM-AUDIO-LICENSE.txt`. |
 
 The `.pak` files are compressed and encrypted. Nothing opens them, Renge Engine's
 editor included, and a game whose files were changed says so instead of
@@ -164,7 +165,9 @@ in. That is needed once.
 - Renge Engine is GPL-3.0: whoever gets your game must be offered the source
   code of the engine in it, with your changes to the engine.
   `ENGINE-LICENSE.txt` in the export says so. Steam's library is Valve's own
-  and not free software. Ask someone qualified whether the two together suit
+  and not free software. Steam Audio is Apache-2.0, but on Windows, Linux and
+  Intel Macs it has parts by Intel that may only be passed on unchanged
+  (`STEAM-AUDIO-LICENSE.txt`). Ask someone qualified whether these together suit
   your release.
 
 ## Code

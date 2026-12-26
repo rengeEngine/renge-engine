@@ -4153,6 +4153,7 @@ dependencies = [
  "renge-core",
  "renge-physics",
  "renge-render",
+ "renge-steam-audio",
  "rodio",
  "rustc-hash 2.1.3",
  "serde",
@@ -4232,6 +4233,7 @@ dependencies = [
  "renge-profiler-ui",
  "renge-render",
  "renge-steam",
+ "renge-steam-audio",
  "rmp-serde",
  "rustc-hash 2.1.3",
  "serde",
@@ -4285,6 +4287,15 @@ version = "0.21.0"
 dependencies = [
  "renge-core",
  "steamworks",
+]
+
+[[package]]
+name = "renge-steam-audio"
+version = "0.21.0"
+dependencies = [
+ "flate2",
+ "libloading",
+ "sha2 0.10.9",
 ]
 
 [[package]]

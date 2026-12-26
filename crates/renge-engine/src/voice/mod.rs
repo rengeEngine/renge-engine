@@ -356,6 +356,15 @@ impl Client {
     /// Sets how loud a speaker is on each side (before this player's own
     /// voice volume and mute).
     pub fn place(&self, user: i64, place: Place) {
+        self.aim(user, place, None);
+    }
+
+    /// Has a speaker heard from `spot`, `level` loud there.
+    pub fn place_in_space(&self, user: i64, level: f32, spot: crate::audio_dsp::Place) {
+        self.aim(user, Place { left: level, right: level }, Some(spot));
+    }
+
+    fn aim(&self, user: i64, place: Place, spot: Option<crate::audio_dsp::Place>) {
         let k = {
             let s = lock(&self.state);
             if s.muted.contains(&user) { 0.0 } else { s.settings.volume }
@@ -363,10 +372,18 @@ impl Client {
         if let Some(s) = lock(&self.sound).speakers.get_mut(&user) {
             let side = |v: f32| if v.is_finite() { (v * k).clamp(0.0, 4.0) } else { 0.0 };
             s.aim = [side(place.left), side(place.right)];
+            s.spot = spot;
         }
     }
 
-    /// Adds every voice to `out`, stereo pairs at [`VOICE_RATE`].
+    /// Adds every voice that comes from somewhere, at 48 kHz.
+    pub fn mix_in_space(&self, left: &mut [f32], right: &mut [f32]) {
+        for s in lock(&self.sound).speakers.values_mut() {
+            s.mix_in_space(left, right);
+        }
+    }
+
+    /// Adds every other voice to `out`, stereo pairs at [`VOICE_RATE`].
     pub fn mix(&self, out: &mut [[f32; 2]]) {
         for s in lock(&self.sound).speakers.values_mut() {
             s.mix(out);
@@ -397,6 +414,8 @@ impl Client {
         };
         let mut out = vec![[0.0; 2]; n];
         self.mix(&mut out);
+        let mut out = vec![0.0; n * up::UP];
+        self.mix_in_space(&mut out.clone(), &mut out);
     }
 
     /// What was played of each speaker since the last call, in numbers.

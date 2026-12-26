@@ -54,6 +54,8 @@ The rest of `docs/`:
 - [docs/STEAM.md](docs/STEAM.md): multiplayer over Steam.
 - [docs/CHAT.md](docs/CHAT.md): text and voice chat in games, with Luau
   examples.
+- [docs/AUDIO.md](docs/AUDIO.md): sound in 3D: direction, walls, reverb and rooms,
+  with Steam Audio.
 - [docs/CUSTOM-ASSETS.md](docs/CUSTOM-ASSETS.md): your own materials, meshes and
   animations, stored with the place.
 - [docs/ANIMATION.md](docs/ANIMATION.md): the player model, the built-in

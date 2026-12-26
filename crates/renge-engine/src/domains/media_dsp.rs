@@ -947,12 +947,14 @@ pub fn pan(dir_x: f32, d: f32) -> (f32, f32) {
     }
     let s = (dir_x / d).clamp(-1.0, 1.0);
     let f = interp(&[(0.0, 0.0), (0.5, 0.46), (0.866, 0.84), (1.0, 1.0)], s.abs()) * s.signum();
-    let g = interp(
-        &[(0.0, 0.0), (0.25, 0.056), (0.5, 0.21), (1.0, 0.596), (2.0, 0.92), (4.0, 0.993), (8.0, 1.0)],
-        d,
-    );
+    let g = near(d);
     let theta = PI / 4.0 * (1.0 + f * g);
     (theta.cos(), theta.sin())
+}
+
+/// How much of a sound comes from its side, that far away ([`pan`]'s G).
+pub fn near(d: f32) -> f32 {
+    interp(&[(0.0, 0.0), (0.25, 0.056), (0.5, 0.21), (1.0, 0.596), (2.0, 0.92), (4.0, 0.993), (8.0, 1.0)], d)
 }
 
 /// Piecewise-linear lookup, clamped at the ends.

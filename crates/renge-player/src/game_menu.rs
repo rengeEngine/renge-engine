@@ -23,6 +23,8 @@ pub struct MenuSettings {
     pub sensitivity: f64,
     pub volume: f64,
     pub inverted: bool,
+    /// 3D sound for headphones, not loudspeakers.
+    pub headphones: bool,
 }
 
 impl MenuSettings {
@@ -33,6 +35,7 @@ impl MenuSettings {
             sensitivity: s.sensitivity.unwrap_or(0.52),
             volume: s.volume.map_or(1.0, f64::from),
             inverted: s.inverted.unwrap_or(false),
+            headphones: s.headphones.unwrap_or(true),
         }
     }
 
@@ -47,6 +50,9 @@ impl MenuSettings {
             }
             if self.inverted != before.inverted {
                 saved.inverted = Some(self.inverted);
+            }
+            if self.headphones != before.headphones {
+                saved.headphones = Some(self.headphones);
             }
         });
     }
@@ -65,6 +71,7 @@ pub(crate) fn user_game_settings(lua: &mlua::Lua) -> Option<MenuSettings> {
         sensitivity: num("MouseSensitivity")?,
         volume: num("MasterVolume").unwrap_or(1.0),
         inverted: matches!(t.raw_get::<mlua::Value>("CameraYInverted"), Ok(mlua::Value::Boolean(true))),
+        headphones: renge_engine::audio_dsp::headphones(),
     })
 }
 
@@ -441,6 +448,7 @@ impl Game {
             new.keep(&settings);
         }
         g.menu.shown = Some((new, now + 1.0));
+        renge_engine::audio_dsp::set_headphones(new.headphones);
         g.menu.lua.push(format!(
             "local s = UserSettings():GetService(\"UserGameSettings\") s.MouseSensitivity = {} s.MasterVolume = {} s.CameraYInverted = {}",
             new.sensitivity, new.volume, new.inverted

@@ -901,7 +901,8 @@ impl World {
     /// Whether a script at its current place runs on this side, as Classic
     /// decides: Scripts (Legacy / Server) under Workspace or
     /// ServerScriptService on the server; LocalScripts under the player's
-    /// PlayerGui, Backpack, PlayerScripts, Character or ReplicatedFirst, and
+    /// PlayerGui, Backpack, PlayerScripts, Character, ReplicatedFirst or
+    /// ClientCode (our own), and
     /// RunContext Client Scripts anywhere, on the client.
     pub fn runs_here(&self, r: Ref) -> bool {
         let d = self.d();
@@ -962,7 +963,7 @@ impl World {
                         _ => None,
                     })
                     .is_some_and(|c| d.is_ancestor(c, r));
-                in_player || in_character || under("ReplicatedFirst")
+                in_player || in_character || under("ReplicatedFirst") || under("ClientCode")
             }
             _ => false,
         }
@@ -11841,11 +11842,11 @@ fn omitted_from_clone(class: &str) -> bool {
 /// service scripts cannot create clones to nil (REE starting_tree "copies
 /// refused refused true {...}", "clone OpenCloudService false").
 const CLONE_REFUSING_SERVICES: &[&str] = &[
-    "AssetService", "Chat", "CollectionService", "ContextActionService", "CookiesService",
+    "AssetService", "Chat", "ClientAssets", "ClientCode", "CollectionService", "ContextActionService", "CookiesService",
     "DataStoreService", "Debris", "GamePassService", "GuidRegistryService", "HttpService",
     "InsertService", "Lighting", "LocalizationService", "MaterialService", "OpenCloudService",
     "Packages", "PermissionsService", "PhysicsService", "Players", "ReplicatedFirst",
-    "ReplicatedStorage", "ScriptService", "Selection", "ServerScriptService", "SoundService",
+    "ReplicatedStorage", "ScriptService", "Selection", "ServerScriptService", "SharedCode", "SoundService",
     "StarterGui", "StarterPack", "StarterPlayer", "Teams", "TeleportService", "TextChatService",
     "TimerService", "TouchInputService", "TweenService", "VRService", "VideoCaptureService",
     "VideoService", "VoiceChatService", "Workspace",
@@ -24856,6 +24857,12 @@ mod weld_offset_tests {
                 assert(world:FindFirstChild(old) == nil and world:FindFirstChild(new) == nil, "only in the DataModel")
             end
             assert(game:GetService("Saves") == game:GetService("DataStoreService"), "one made on demand")
+            for _, name in { "SharedCode", "ClientCode", "ClientAssets" } do
+                local service = game:GetService(name)
+                assert(service.Name == name and service.ClassName == name and game[name] == service, name)
+                assert(not pcall(Instance.new, name), "there is one " .. name)
+            end
+            assert(game.ClientCode ~= game.DefaultPlayer.ClientCode, "two of that name, one in DefaultPlayer")
             local setup = game.DefaultPlayer
             assert(setup.ClientCode == setup.StarterPlayerScripts and setup.ClientCode.Name == "ClientCode", "ClientCode")
             assert(setup:FindFirstChild("StarterCharacterScripts") == setup:WaitForChild("CharacterCode"), "CharacterCode")

@@ -4,6 +4,7 @@
 //! `ToHost::Voice` and on to the listeners as `Update::voice`, never on the
 //! ordered stream: a voice that comes late is of no use.
 use super::*;
+use renge_engine::audio_dsp::Place as Spot;
 use renge_engine::runtime::domains::voice_chat as vc;
 use renge_engine::voice::relay::Hears;
 use renge_engine::voice::{Heard, Packet, Place};
@@ -87,7 +88,7 @@ impl Game {
     /// come from.
     pub(super) fn client_voice(&mut self, now: f64) {
         let audible = self.active_client_audible();
-        let (camera, camera_right) = self.active_client_cam_pos_right();
+        let camera = self.active_client_camera();
         let listener = self.audio_listener();
         let Some(s) = self.play.as_mut() else { return };
         let Some(w) = s.client.as_ref().and_then(|c| c.world.as_ref()) else { return };
@@ -111,9 +112,9 @@ impl Game {
         // They listen from their character's head (the camera may be far
         // above it) and look with the camera, unless the game chose a
         // listener (SoundService:SetListener).
-        let (mut ear, right) = renge_engine::audio_scene::listener_frame(d, camera, camera_right, listener);
+        let mut ear = renge_engine::audio_scene::listener_frame(d, &camera, listener);
         if !matches!(listener, Some((1..=3, ..))) {
-            ear = me.and_then(|p| vc::mouth(d, p)).unwrap_or(camera);
+            ear.pos = me.and_then(|p| vc::mouth(d, p)).unwrap_or(camera.pos);
         }
         for (user, at) in heard {
             let player = vc::player(d, user);
@@ -124,12 +125,15 @@ impl Game {
                 voice.place(user, Place { left: volume, right: volume });
                 continue;
             }
-            let place = at.map_or(Place { left: 1.0, right: 1.0 }, |at| {
-                let at = player.and_then(|p| vc::mouth(d, p)).unwrap_or(Vec3::from_array(at));
-                place(at - ear, right, range.unwrap_or(0.0))
-            });
             let k = gain * volume;
-            voice.place(user, Place { left: place.left * k, right: place.right * k });
+            match at {
+                None => voice.place(user, Place { left: k, right: k }),
+                Some(at) => {
+                    let at = player.and_then(|p| vc::mouth(d, p)).unwrap_or(Vec3::from_array(at));
+                    let (level, spot) = place(ear.to_local_point(at), range.unwrap_or(0.0));
+                    voice.place_in_space(user, level * k, spot);
+                }
+            }
         }
         if !audio.play_voices(&voice) {
             voice.play_unheard(dt.clamp(0.0, 0.25));
@@ -171,20 +175,18 @@ impl Game {
     }
 }
 
-/// How loud a voice is on each side, that far away.
-fn place(away: Vec3, right: Vec3, range: f32) -> Place {
-    let distance = away.length();
+/// How loud a voice is and where it comes from, for one at `at` in the
+/// listener's space.
+fn place(at: Vec3, range: f32) -> (f32, Spot) {
+    let distance = at.length();
     let gain = if range <= 0.0 {
         1.0
     } else {
         renge_engine::audio_dsp::rolloff(2, distance, mech::VOICE_NEAR.min(range * 0.5), range, 1.0)
     };
-    // (right beside someone there is no side)
-    let near = (distance / mech::VOICE_NEAR).min(1.0);
-    let side = away.normalize_or_zero().dot(right) * near;
-    let angle = (side.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
-    let k = gain * std::f32::consts::SQRT_2;
-    Place { left: angle.cos() * k, right: angle.sin() * k }
+    // (right beside someone there is no side, and both have all of it)
+    let blend = (distance / mech::VOICE_NEAR).min(1.0);
+    (gain * std::f32::consts::SQRT_2, Spot { blend, ..Spot::new(at) })
 }
 
 /// RENGE_VOICE_METER=1 prints once a second what each client plays, in
@@ -297,17 +299,16 @@ mod tests {
 
     #[test]
     fn a_voice_is_quieter_with_distance_and_comes_from_its_side() {
-        let at = |x: f32, z: f32| place(Vec3::new(x, 0.0, z), Vec3::X, 80.0);
-        let near = at(0.0, -5.0);
-        assert!((near.left - 1.0).abs() < 1e-3 && (near.right - 1.0).abs() < 1e-3, "{near:?}");
-        let far = at(0.0, -44.0);
-        assert!((far.left - 0.25).abs() < 1e-3, "{far:?}");
-        let side = at(20.0, 0.0);
-        assert!(side.right > 0.9 && side.left < 1e-3, "{side:?}");
-        let side = at(-20.0, 0.0);
-        assert!(side.left > 0.9 && side.right < 1e-3, "{side:?}");
-        assert_eq!(at(0.0, 80.0), Place { left: 0.0, right: 0.0 });
-        let flat = place(Vec3::new(0.0, 0.0, 5000.0), Vec3::X, 0.0);
-        assert!((flat.left - 1.0).abs() < 1e-3, "{flat:?}");
+        let full = std::f32::consts::SQRT_2;
+        let at = |x: f32, z: f32| place(Vec3::new(x, 0.0, z), 80.0);
+        let (level, spot) = at(0.0, -5.0);
+        assert!((level - full).abs() < 1e-3 && spot.direction == [0.0, 0.0, -1.0], "{level} {spot:?}");
+        assert!((at(0.0, -44.0).0 - full * 0.25).abs() < 1e-3);
+        assert_eq!(at(20.0, 0.0).1.direction, [1.0, 0.0, 0.0]);
+        assert_eq!(at(20.0, 0.0).1.blend, 1.0);
+        assert_eq!(at(-20.0, 0.0).1.direction, [-1.0, 0.0, 0.0]);
+        assert_eq!(at(2.0, 0.0).1.blend, 0.25, "hardly on one side");
+        assert_eq!(at(0.0, 80.0).0, 0.0);
+        assert!((place(Vec3::new(0.0, 0.0, 5000.0), 0.0).0 - full).abs() < 1e-3, "no range: as loud everywhere");
     }
 }

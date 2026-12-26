@@ -16,6 +16,7 @@
 //! small slack so it does not cut off audio that is still buffered).
 #![allow(dead_code)] // parts of the API are not wired into the app yet
 
+use crate::acoustics::{RoomBus, RoomOut};
 use crate::audio_dsp::{self as dsp, Control, Process, Resample, Settings};
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -896,6 +897,11 @@ pub struct Audio {
     local_muted: bool,
     /// A voice::Out is in the mixer.
     voices: bool,
+    /// The room around the listener, which answers the sounds that are
+    /// somewhere (acoustics.rs).
+    room: Arc<RoomBus>,
+    /// A RoomOut is in the mixer.
+    room_heard: bool,
 }
 
 impl Drop for Audio {
@@ -924,6 +930,7 @@ impl Audio {
                 SampleRate::new(dsp::RATE).unwrap(),
             );
             let (tx, rx) = mpsc::channel();
+            renge_steam_audio::get();
             a.hold = Some(tx);
             a.out = Output::Ready(m);
             a.capture_thread = Some(std::thread::spawn(move || {
@@ -950,6 +957,8 @@ impl Audio {
             buses: HashMap::new(),
             local_muted: false,
             voices: false,
+            room: Arc::default(),
+            room_heard: false,
         }
     }
 
@@ -972,6 +981,22 @@ impl Audio {
             self.voices = true;
         }
         self.voices
+    }
+
+    /// The room these sounds are in, for `Acoustics::room`. From the first call
+    /// on it is heard.
+    pub fn room(&mut self) -> &Arc<RoomBus> {
+        if !self.room_heard {
+            if let Some(mixer) = self.mixer() {
+                mixer.add(RoomOut::new(&self.room));
+                self.room_heard = true;
+            }
+        }
+        &self.room
+    }
+
+    pub fn room_heard(&self) -> bool {
+        self.room_heard
     }
 
     /// What every sound here is multiplied by: 0 when muted.
@@ -1032,6 +1057,8 @@ impl Audio {
                     match rodio::DeviceSinkBuilder::open_default_sink() {
                         Ok(mut sink) => {
                             sink.log_on_drop(false);
+                            // (the thread that plays only uses it once it is there)
+                            renge_steam_audio::get();
                             if tx.send(Ok(sink.mixer().clone())).is_ok() {
                                 let _ = hold_rx.recv(); // returns when `Audio` is dropped
                             }
@@ -1188,7 +1215,7 @@ impl Audio {
                     }
                     let source = PcmLoopSource::new(&pcm, start, ctl.clone(), region);
                     let resampled = Resample::new(source, speed_ctl.clone());
-                    player.append(Process::new(resampled, control, false).tagged(key));
+                    player.append(Process::new(resampled, control, false).tagged(key).in_room(self.room.clone()));
                     target.add(output);
                     (Some(player), Some(ctl), Some(speed_ctl))
                 }
@@ -1269,7 +1296,7 @@ impl Audio {
                         inner: source,
                     };
                     let resampled = Resample::new(source, speed_ctl.clone());
-                    player.append(Process::new(resampled, control, false).tagged(key));
+                    player.append(Process::new(resampled, control, false).tagged(key).in_room(self.room.clone()));
                     target.add(output);
                     (Some(player), Some(ctl), Some(speed_ctl))
                 }
@@ -1298,7 +1325,13 @@ impl Audio {
     }
 
     /// Configure buses root-first, then the sound; shared buses process the sum once.
-    pub fn configure(&mut self, key: u64, groups: Vec<(u64, Settings)>, settings: Settings) {
+    pub fn configure(&mut self, key: u64, groups: Vec<(u64, Settings)>, mut settings: Settings) {
+        // The room hears a sound as loud as the mixer does, though it stands
+        // beside the groups.
+        if let Some(place) = &mut settings.place {
+            let volume = self.sounds.get(&key).map_or(0.0, |s| volume_gain(s.volume));
+            place.send = groups.iter().map(|(_, g)| g.gain).product::<f32>() * volume * self.effective_gain();
+        }
         if !self.routes.contains_key(&key) {
             if let Some(path) = std::env::var_os("RENGE_AUDIO_RMS") {
                 use std::io::Write;
@@ -1779,37 +1812,34 @@ pub(crate) mod tests {
             1,
             groups.clone(),
             Settings {
-                pan: Some(1.),
+                place: Some(dsp::Place::new(glam::Vec3::X * 20.)),
                 ..Default::default()
             },
         );
         a.play(1, wav(1., dsp::RATE), 1., 1., true, 0., Region::default())
             .unwrap();
-        let mut peak = 0f32;
-        for _ in 0..2000 {
-            let l = out.next().unwrap();
-            let r = out.next().unwrap();
-            assert!(l.abs() < 1e-6, "left={l} right={r}");
-            peak = peak.max(r.abs());
-        }
-        assert!(peak > 0.001 && peak < 0.126, "{peak}");
+        // (by ear with Steam Audio, by panning without: the other side is quieter
+        // or silent)
+        let mut sides = |n: usize| {
+            let mut sum = [0f32; 2];
+            for i in 0..n * 2 {
+                sum[i % 2] += out.next().unwrap().powi(2);
+            }
+            sum.map(|s| (s / n as f32).sqrt())
+        };
+        let [left, right] = sides(4000);
+        assert!(right > left * 1.3 && right > 0.001 && right < 0.126 * 1.6, "left={left} right={right}");
         a.configure(
             1,
             groups,
             Settings {
-                pan: Some(-1.),
+                place: Some(dsp::Place::new(glam::Vec3::X * -20.)),
                 ..Default::default()
             },
         );
-        for _ in 0..1000 {
-            out.next();
-        }
-        let mut left = 0f32;
-        for _ in 0..1000 {
-            left = left.max(out.next().unwrap().abs());
-            assert!(out.next().unwrap().abs() < 1e-6);
-        }
-        assert!(left > 0.001);
+        sides(1000);
+        let [left, right] = sides(4000);
+        assert!(left > right * 1.3 && left > 0.001, "left={left} right={right}");
     }
 
     #[test]
@@ -2270,6 +2300,8 @@ fn graph_device() -> Option<&'static Arc<GraphDevice>> {
             last: Mutex::new((None, 0.0)),
         });
         let src = GraphSource { dev: dev.clone(), buf: Vec::new(), at: 0 };
+        // (AudioListeners use it once it is there)
+        std::thread::spawn(renge_steam_audio::get);
         let ok = match capture {
             Some(path) => {
                 let (tx, rx) = mpsc::channel::<()>();

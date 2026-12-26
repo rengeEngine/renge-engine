@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/renge-addons", "crates/renge-profiler-ui", "crates/renge-core", "crates/renge-physics", "crates/renge-materials", "crates/renge-render", "crates/renge-engine", "crates/renge-player", "crates/renge-account", "crates/renge-net", "crates/renge-steam"]
+members = [".", "crates/renge-addons", "crates/renge-profiler-ui", "crates/renge-core", "crates/renge-physics", "crates/renge-materials", "crates/renge-render", "crates/renge-engine", "crates/renge-player", "crates/renge-account", "crates/renge-net", "crates/renge-steam", "crates/renge-steam-audio"]
 resolver = "2"
 
 [workspace.package]
