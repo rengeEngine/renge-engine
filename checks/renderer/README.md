@@ -64,6 +64,17 @@ every spot light is brightest in the middle and fades to nothing without an edge
 seconds and take the picture at 14. For Soft, build the scenes with `"LightingStyle": "Soft"` and
 `"Technology": "Voxel"`.
 
+## Reflections
+
+View 1's wet floor has to show the door, the tiles, the table and the brick wall. [reflections.luau](reflections.luau)
+swings the camera over it: start it at 6 seconds with `--fixed-dt 0.016667` and take a few frames in a row
+(`--shots 12,12.0167,12.0333`). The reflections have to stay where they belong, without stripes, and the lamp has
+to be one piece. In view 3 metal shows its surroundings and dull walls don't shine. Compare with
+`RENGE_PERF_REFLECTIONS=off`.
+
+Only what is on the screen can be reflected; toward the edges, and for what is hidden, it fades to the blurry
+surroundings, as with the setting off.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and

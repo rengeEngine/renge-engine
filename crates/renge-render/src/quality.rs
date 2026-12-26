@@ -98,6 +98,9 @@ impl Profile {
     pub fn ssao(self) -> bool {
         self.0 >= 20
     }
+    pub fn reflections(self) -> bool {
+        self.0 >= 20
+    }
     pub fn shadow_tile_divisor(self) -> u32 {
         match self.0 {
             1..=3 => 0,

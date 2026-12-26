@@ -122,6 +122,8 @@ struct Globals {
     moon_disc: vec4<f32>,      // xyz moon direction, w tan(MoonAngularSize/2) (0 = hidden)
     moon_disc_color: vec4<f32>, // xyz linear HDR moon colour (pre-texture, pre-atmos), w 1 = sample bound moon tex, 0 = procedural disc
     bounce: array<vec4<f32>, 2>, // light that bounces (bounce.rs): each grid's first cell, w studs per cell (0 = none)
+    mirror_vp: mat4x4<f32>,    // reflections (mirror.rs): from the camera to clip space in the last frame
+    mirror: vec4<f32>,         // x on, y the kept picture's pixels a stud a stud away, z its last mip
 };
 
 struct Light {

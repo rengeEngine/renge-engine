@@ -316,6 +316,11 @@ pub struct Renderer {
     /// Light that bounces (bounce.rs), None while the setting is off.
     bounce: Option<crate::bounce::Bounce>,
     bounce_view: wgpu::TextureView,
+    /// Reflections of the last frame (mirror.rs), None while the setting is
+    /// off; the picture of the scene they are made from.
+    mirror: Option<crate::mirror::Mirror>,
+    mirror_of: Option<wgpu::TextureView>,
+    mirror_view: wgpu::TextureView,
     /// Studio's legacy surface atlas (studs.dds); grey (no change) until loaded.
     studs_view: wgpu::TextureView,
     studs_sampler: wgpu::Sampler,

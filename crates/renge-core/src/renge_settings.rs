@@ -295,7 +295,7 @@ fn percent(key: &str) -> u64 {
 /// Settings page, and `UserGameSettings:GetOptions` for a menu of the game's own).
 pub const PLAYER_OPTIONS: [(&str, &[&str]); 5] = [
     ("Picture", &["resolution", "upscaling", "antialiasing", "texture_filter", "brightness", "contrast", "saturation"]),
-    ("Lighting", &["detail", "bounced_light", "shadows", "ssao", "bloom"]),
+    ("Lighting", &["detail", "bounced_light", "reflections", "shadows", "ssao", "bloom"]),
     ("World", &["draw_distance", "object_detail", "grass", "particles", "clouds"]),
     ("Effects", &["effects", "depth_of_field", "sun_rays", "blur"]),
     ("Display", &["fps", "present", "show_fps"]),
@@ -311,6 +311,7 @@ pub const PRESET_VALUES: &[(&str, [&str; 4])] = &[
     ("detail", ["low", "medium", "high", "high"]),
     ("bounced_light", ["low", "low", "low", "medium"]),
     ("ssao", ["off", "off", "on", "on"]),
+    ("reflections", ["off", "off", "on", "on"]),
     ("shadows", ["low", "reduced", "full", "full"]),
     ("grass", ["off", "reduced", "full", "full"]),
     ("bloom", ["off", "on", "on", "on"]),
@@ -370,6 +371,7 @@ pub const OPTS: &[Opt] = &[
     Opt { key: "detail", cat: "Performance", label: "Shading detail", desc: "Medium drops sky reflections and lamp highlights; Low also drops material maps, multisample anti-aliasing and sharp lamp shadows. Lamps light the scene about as brightly on all three. The biggest saving on a weak graphics chip.", env: "RENGE_PERF_DETAIL", kind: OptKind::Choice(&[("high", "High"), ("medium", "Medium"), ("low", "Low")]) },
     Opt { key: "bounced_light", cat: "Performance", label: "Bounced light", desc: "Walls, floors and glowing parts light what is around them, in their own color. The settings look the same once the light has settled; higher ones settle sooner when a lamp or a wall changes. Off lights the shade evenly.", env: "RENGE_PERF_BOUNCED_LIGHT", kind: OptKind::Choice(&[("high", "High"), ("medium", "Medium"), ("low", "Low"), ("off", "Off")]) },
     Opt { key: "ssao", cat: "Performance", label: "Ambient occlusion", desc: "Darkens creases and corners. Off skips the screen-space pass, which costs several milliseconds a frame on a weak graphics chip.", env: "RENGE_PERF_SSAO", kind: OptKind::Choice(&[("on", "On"), ("off", "Off")]) },
+    Opt { key: "reflections", cat: "Performance", label: "Reflections", desc: "Metal, glass and polished or wet floors reflect the room around them. They can only show what is on the screen; the rest is a blurry stand-in, as with Off. Needs High shading detail.", env: "RENGE_PERF_REFLECTIONS", kind: OptKind::Choice(ON_OFF) },
     Opt { key: "shadows", cat: "Performance", label: "Shadow quality", desc: "How sharp sun shadows are. Off also turns off shadows from other lights.", env: "RENGE_PERF_SHADOWS", kind: OptKind::Choice(&[("full", "High"), ("reduced", "Medium"), ("low", "Low"), ("off", "Off")]) },
     Opt { key: "grass", cat: "Performance", label: "Grass detail", desc: "Reduced grows fewer blades over a shorter distance.", env: "RENGE_PERF_GRASS", kind: OptKind::Choice(&[("full", "Full"), ("reduced", "Reduced"), ("off", "Off")]) },
     Opt { key: "bloom", cat: "Performance", label: "Glow effects", desc: "Controls the bloom glow around bright surfaces.", env: "RENGE_PERF_BLOOM", kind: OptKind::Choice(&[("on", "On"), ("off", "Off")]) },

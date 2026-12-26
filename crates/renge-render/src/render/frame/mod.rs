@@ -187,6 +187,9 @@ impl Renderer {
             self.upscaler.take_if(|u| upscale.is_none_or(|ask| !u.fits(ask, size, out)));
         }
         self.ensure_target(rs, size, out, samples);
+        let reflections = !frame.wireframe && detail >= 2.0
+            && frame.quality.map_or_else(|| renge_core::renge_settings::performance_value("reflections") != "off", |q| q.reflections());
+        self.reflect(&rs.device, reflections);
         self.shift = [0.0; 2];
         if let Some(ask) = upscale {
             let upscaler = self.upscaler.get_or_insert_with(|| crate::upscale::Upscaler::new(&rs.device, ask, size, out));
@@ -291,8 +294,11 @@ impl Renderer {
         };
         globals.params[0] = globals.params[0].min(max_lights as f32);
         globals.bounce = self.bounce.as_ref().map_or([[0.0; 4]; crate::bounce::GRIDS], |b| b.globals());
+        if let Some(m) = self.mirror.as_ref().filter(|_| !self.motion.away) {
+            (globals.mirror_vp, globals.mirror) = m.globals(self.last_cam_pos);
+        }
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
-        self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, ..globals });
+        self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, mirror: [0.0; 4], ..globals });
         self.gui_fog = Self::gui_fog(&globals);
         self.gui_exposure = globals.params[1];
         self.gui_lightgrid = globals.lightgrid;

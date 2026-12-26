@@ -190,3 +190,79 @@ fn env_reflect(r: vec3<f32>, rough: f32, sky: f32, sharp: bool) -> vec3<f32> {
     return mix(inside, outside, sky);
 }
 
+
+/// What the last frame shows along the reflected ray `r` from `rel` (from the
+/// camera): its colour, and in alpha how much to trust it (0: the ray leaves
+/// the picture, or goes behind something). mirror.rs keeps that picture.
+/// `share`: of what is reflected that the surface shows; hardly any isn't traced.
+fn mirrored(rel: vec3<f32>, n: vec3<f32>, r: vec3<f32>, rough: f32, share: f32) -> vec4<f32> {
+//#if FULL_BINDINGS
+    // A ray that comes back toward the camera would meet the far side of
+    // things, which no picture shows.
+    let back = dot(r, normalize(-rel));
+    if (g.mirror.x <= 0.0 || back >= MIRROR_BACK.y) { return vec4<f32>(0.0); }
+    let most = (1.0 - smoothstep(MIRROR_ROUGH.x, MIRROR_ROUGH.y, rough)) * (1.0 - smoothstep(MIRROR_BACK.x, MIRROR_BACK.y, back));
+    let worth = smoothstep(MIRROR_LEAST.x, MIRROR_LEAST.y, most * share);
+    if (worth <= 0.0) { return vec4<f32>(0.0); }
+    let start = g.mirror_vp * vec4<f32>(rel + n * (0.02 + 0.002 * length(rel)), 1.0);
+    let along = g.mirror_vp * vec4<f32>(r, 0.0);
+    if (start.w < 0.2) { return vec4<f32>(0.0); }
+    // Not past the camera.
+    var reach = MIRROR_REACH;
+    if (along.w < 0.0) { reach = min(reach, (start.w - 0.2) / -along.w); }
+    let stop = start + along * reach;
+    let flip = vec2<f32>(0.5, -0.5);
+    let a = start.xy / start.w * flip + vec2<f32>(0.5);
+    let b = stop.xy / stop.w * flip + vec2<f32>(0.5);
+    if (any(a < vec2<f32>(0.0)) || any(a > vec2<f32>(1.0))) { return vec4<f32>(0.0); }
+    // On the screen the ray is a straight line, and 1 / distance changes
+    // evenly along it. It ends where it leaves the picture.
+    let line = b - a;
+    let side = select(-a, vec2<f32>(1.0) - a, line > vec2<f32>(0.0));
+    let out = side / select(line, vec2<f32>(1e-6), abs(line) < vec2<f32>(1e-6));
+    let end = clamp(min(abs(out.x), abs(out.y)), 0.0, 1.0);
+    let size = vec2<f32>(textureDimensions(mirror_tex));
+    let last = vec2<i32>(size) - vec2<i32>(1);
+    let near = vec2<f32>(1.0 / start.w, 1.0 / stop.w);
+    let steps = clamp(ceil(length(line * end * size) / MIRROR_STEP_PX), 1.0, MIRROR_STEPS);
+    var before = 0.0;
+    var in_front = true;
+    for (var i = 1.0; i <= steps; i += 1.0) {
+        // (closer together at the start, where things touch the floor)
+        let s = end * pow(i / steps, 1.5);
+        let z = 1.0 / mix(near.x, near.y, s);
+        let seen = textureLoad(mirror_tex, min(vec2<i32>((a + line * s) * size), last), 0).a;
+        let bias = 0.02 + 0.004 * z;
+        let behind = z > seen + bias;
+        // Between the last step and this one the ray went behind something:
+        // through its surface, or past its edge, which the place itself tells.
+        if (behind && in_front) {
+            var lo = before;
+            var hi = s;
+            for (var j = 0; j < 5; j++) {
+                let mid = 0.5 * (lo + hi);
+                let mid_z = 1.0 / mix(near.x, near.y, mid);
+                let mid_seen = textureLoad(mirror_tex, min(vec2<i32>((a + line * mid) * size), last), 0).a;
+                if (mid_z > mid_seen + bias) { hi = mid; } else { lo = mid; }
+            }
+            let hit_z = 1.0 / mix(near.x, near.y, hi);
+            let uv = a + line * hi;
+            let hit_seen = textureLoad(mirror_tex, min(vec2<i32>(uv * size), last), 0).a;
+            if (hit_z - hit_seen < MIRROR_THICK.x + MIRROR_THICK.y * hit_z) {
+                // The rougher the surface and the further what it shows, the blurrier.
+                let far = reach * hi * near.y * hit_z;
+                let wide = far * rough * rough * MIRROR_SPREAD / hit_z * g.mirror.y;
+                let lod = min(log2(max(wide, 1.0)), g.mirror.z);
+                let c = textureSampleLevel(mirror_tex, sky_sampler, uv, lod).rgb;
+                let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+                let trust = smoothstep(0.0, MIRROR_EDGE, edge) * most * worth
+                    * (1.0 - smoothstep(0.7, 1.0, far / MIRROR_REACH));
+                return vec4<f32>(c, trust);
+            }
+        }
+        before = s;
+        in_front = !behind;
+    }
+//#endif
+    return vec4<f32>(0.0);
+}

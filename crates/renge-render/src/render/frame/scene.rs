@@ -103,6 +103,9 @@ impl Renderer {
             }
         }
         let &Shown { device, queue, frame, samples, upscale, wave, ref planes, cam, mesh_lod_view, grass_radius_scale, .. } = shown;
+        if let Some(m) = self.mirror.as_mut().filter(|_| !self.motion.away) {
+            m.take(queue, encoder, self.drawn_view_proj, cam, 0.25 * shown.globals.params[1].max(1e-4));
+        }
         let Listed { scratch, opaque_runs, cutout_runs, blend_runs, water_runs, .. } = listed;
         self.encode_motion(device, queue, encoder, &MotionView {
             frame, samples, wave, planes, cam, lods: mesh_lod_view, scratch,

@@ -88,6 +88,7 @@ impl Renderer {
         let shadow_view = shadow_tex.create_view(&Default::default());
         let Grids { lightgrid_tex, lightgrid_view, localgrid_tex, localgrid_view, lightocc_tex, lightocc_view } = Grids::new(device);
         let bounce_view = crate::bounce::none(device);
+        let mirror_view = crate::mirror::none(device);
         let (sky_tex, sky_view) = Self::cube_view(
             device,
             queue,
@@ -169,6 +170,7 @@ impl Renderer {
             &lightgrid_view,
             &lightocc_view,
             &bounce_view,
+            &mirror_view,
             &localgrid_view,
             &studs_view,
             &studs_sampler,
@@ -193,6 +195,7 @@ impl Renderer {
             &lightgrid_view,
             &lightocc_view,
             &bounce_view,
+            &mirror_view,
             &localgrid_view,
             &studs_view,
             &studs_sampler,
@@ -447,6 +450,9 @@ impl Renderer {
             lightocc_view,
             bounce: None,
             bounce_view,
+            mirror: None,
+            mirror_of: None,
+            mirror_view,
             studs_view,
             studs_sampler,
             low_material_sampler,
@@ -529,6 +535,7 @@ impl Renderer {
         lightgrid: &wgpu::TextureView,
         lightocc: &wgpu::TextureView,
         bounce: &wgpu::TextureView,
+        mirror: &wgpu::TextureView,
         localgrid: &wgpu::TextureView,
         studs: &wgpu::TextureView,
         studs_sampler: &wgpu::Sampler,
@@ -628,6 +635,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry { binding: 20, resource: B::TextureView(localgrid) },
                 wgpu::BindGroupEntry { binding: 24, resource: B::TextureView(bounce) },
+                wgpu::BindGroupEntry { binding: 25, resource: B::TextureView(mirror) },
                 wgpu::BindGroupEntry {
                     binding: 19,
                     resource: B::TextureView(&materials.emission_view),
@@ -653,6 +661,7 @@ impl Renderer {
             &self.lightgrid_view,
             &self.lightocc_view,
             &self.bounce_view,
+            &self.mirror_view,
             &self.localgrid_view,
             &self.studs_view,
             &self.studs_sampler,
@@ -677,6 +686,7 @@ impl Renderer {
             &self.lightgrid_view,
             &self.lightocc_view,
             &self.bounce_view,
+            &self.mirror_view,
             &self.localgrid_view,
             &self.studs_view,
             &self.studs_sampler,
@@ -719,6 +729,25 @@ impl Renderer {
             }
         }
         self.bounce.as_mut()
+    }
+
+    /// Reflections of the last frame (mirror.rs), made for the scene's target
+    /// or let go. Other windows and monitors have none.
+    pub(super) fn reflect(&mut self, device: &wgpu::Device, want: bool) {
+        if self.motion.away {
+            return;
+        }
+        let Some(t) = self.target.as_ref() else { return };
+        let want = want && !self.reduced && !self.tight && self.caps.backend != wgpu::Backend::Gl && !crate::gpu_health::oom_seen();
+        match &self.mirror {
+            None if !want => return,
+            Some(m) if want && m.fits(t.size, t.samples) && self.mirror_of == Some(t.hdr_view.clone()) => return,
+            _ => {}
+        }
+        self.mirror = want.then(|| crate::mirror::Mirror::new(device, t.size, t.samples, &t.hdr_view, &t.depth));
+        self.mirror_of = want.then(|| t.hdr_view.clone());
+        self.mirror_view = self.mirror.as_ref().map_or_else(|| crate::mirror::none(device), |m| m.view().clone());
+        self.rebind_globals(device);
     }
 
     /// Uploads the parts' light occupancy (lightocc.rs: X, then Y, then Z).

@@ -661,15 +661,18 @@ fn part_shade(in: PartOut) -> vec4<f32> {
             let dbg = dl * 0.25;
             return vec4<f32>(select(dbg, scene_enc(dbg), ENC_OUT), 1.0);
         }
+        let mirror_ray = reflect(-v, n);
+        let mirror = mirrored(in_world - g.cam_pos.xyz, geo_n, mirror_ray, select(rough, 0.0, reflective),
+            select(max(fe.r, max(fe.g, fe.b)) * sS, 1.0, reflective));
         var albedo = base;
         if (reflective) {
             // PlasticReflectionFS.3 _2293: outdoor cube, independent of skylight.
-            albedo = mix(base, env_reflect(reflect(-v, n), rough, 1.0, true), refl);
+            albedo = mix(base, mix(env_reflect(mirror_ray, rough, 1.0, true), mirror.rgb, mirror.a), refl);
         }
         c = light * albedo;
         var env_spec_term = vec3<f32>(0.0);
         if (!is_glass) {
-            env_spec_term = env_reflect(reflect(-v, n), rough, sv, reflective) * fe * sS * material_ao;
+            env_spec_term = mix(env_reflect(mirror_ray, rough, sv, reflective), mirror.rgb, mirror.a) * fe * sS * material_ao;
             c += env_spec_term + sun_spec;
         }
 //#if PIXEL_PROBE
@@ -701,7 +704,7 @@ fn part_shade(in: PartOut) -> vec4<f32> {
             let a = glass_alpha;
             let reflection = mix(local.diffuse, env_reflect(reflect(-v, n), rough, 1.0, false), sv)
                 * mix(vec3<f32>(1.0), base, 0.5);
-            let env_glass = env_reflect(reflect(-v, n), rough, sv, false) * fe * sS * a * sun_cover() * sun_cover();
+            let env_glass = mix(env_reflect(mirror_ray, rough, sv, false), mirror.rgb, mirror.a) * fe * sS * a * sun_cover() * sun_cover();
             let grazing = 0.8 * (1.0 - nv) * (1.0 - nv) * clamp(2.0 * alpha, 0.0, 1.0);
 //#if STANDARD_BINDINGS
             var scene = vec4<f32>(0.0);

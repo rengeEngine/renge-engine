@@ -42,6 +42,7 @@ pub mod lightgrid;
 pub mod lightgrid_gpu;
 pub mod lightocc;
 pub mod bounce;
+pub mod mirror;
 pub mod lshadow;
 pub mod light_cells;
 pub mod builtin_packs;

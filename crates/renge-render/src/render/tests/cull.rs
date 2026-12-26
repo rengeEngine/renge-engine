@@ -1213,6 +1213,75 @@ fn a_lamp_lights_the_floor_alike_on_every_shading_detail() {
     }
 }
 
+/// A mirror of a floor shows the red wall behind it from the second frame on,
+/// where the setting has reflections, and nothing of it otherwise.
+#[test]
+fn a_shiny_floor_reflects_the_wall_behind_it() {
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    if r.reduced {
+        return;
+    }
+    let mut floor = part(block.clone(), MeshKind::Block, Vec3::new(0.0, -2.0, -30.0), Vec3::new(80.0, 4.0, 60.0));
+    floor.reflectance = 1.0;
+    let mut wall = part(block, MeshKind::Block, Vec3::new(0.0, 20.0, -61.0), Vec3::new(80.0, 40.0, 2.0));
+    wall.color = [1.0, 0.0, 0.0];
+    r.set_item(Ref::new(), vec![floor]);
+    r.set_item(Ref::new(), vec![wall]);
+    let cam = Vec3::new(0.0, 6.0, 0.0);
+    let dir = Vec3::new(0.0, -0.2, -1.0).normalize();
+    let red = |r: &mut Renderer, level: u8| {
+        let proj = Mat4::perspective_infinite_reverse_rh(1.0, 16.0 / 9.0, renge_core::mech::NEAR);
+        let mut globals: Globals = bytemuck::Zeroable::zeroed();
+        let rel = proj * Mat4::look_to_rh(Vec3::ZERO, dir, Vec3::Y);
+        globals.view_proj = rel.to_cols_array_2d();
+        globals.inv_view_proj = rel.inverse().to_cols_array_2d();
+        globals.cam_pos = [cam.x, cam.y, cam.z, 0.0];
+        globals.ambient = [1.0, 1.0, 1.0, 0.0];
+        globals.params = [0.0, 1.0, 0.0, 0.0];
+        globals.perf = [2.0, 0.0, 0.0, 0.0];
+        let frame = Frame {
+            globals,
+            postfx: Default::default(),
+            quality: Some(crate::quality::Profile::at(level)),
+            cull_view_proj: Mat4::perspective_rh(1.0, 16.0 / 9.0, 0.1, 1000.0) * Mat4::look_to_rh(cam, dir, Vec3::Y),
+            fov_y: 1.0,
+            lights: &[],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(cam, dir, [0.5 * 16.0 / 9.0, 0.5], Vec3::Y, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        for _ in 0..3 {
+            r.render(&rs, [320, 180], &frame);
+            r.finish_frame(&rs);
+        }
+        let (w, _, px) = r.read_frame(&rs).expect("read_frame");
+        let w = w as usize;
+        move |y: usize| {
+            let i = (y * w + w / 2) * 4;
+            px[i] as i32 - px[i + 1] as i32
+        }
+    };
+    // Where the floor reflects wall that is in the picture (the camera sees
+    // 17 degrees above the horizon): every row, or stripes would pass.
+    let on = red(&mut r, 21);
+    let least = (82..92).map(&on).min().unwrap();
+    assert!(least > 60, "the floor is hardly red: {:?}", (82..92).map(&on).collect::<Vec<_>>());
+    // Nearer, it reflects what is above the picture: the surroundings.
+    assert!(on(150) < 10, "red from outside the picture: {}", on(150));
+    let off = red(&mut r, 18);
+    let most = (82..92).map(&off).max().unwrap();
+    assert!(most < 10, "red without reflections: {most}");
+    assert!(r.mirror.is_none(), "off still keeps the last frame");
+}
+
 /// Shader constants that say "mech::NAME" match that value.
 #[test]
 fn lamp_constants_match_mech() {

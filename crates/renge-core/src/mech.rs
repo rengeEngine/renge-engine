@@ -1229,6 +1229,18 @@ pub const LAMP0_GAIN: f32 = 0.9; // Lamp0 = this × Brightness × mix(k², k², 
 pub const LAMP1_GAIN: f32 = 0.36; // Lamp1 = this × Brightness × mix(k², 0, ColorShift_Bottom²): lights faces turned away from Lamp0
 pub const LAMP_COLOR_MEAN: f32 = 0.3333; // the colour mix's channel mean factor
 pub const LAMP_MOON_BELOW_SUN_Y: f32 = -0.3; // Lamp0 switches from sun to moon (-x, -y, +z) once sun.y drops below this
+// Reflections of what is on the screen (renge-render mirror.rs).
+pub const MIRROR_MIPS: u32 = 6; // smaller copies of the last frame, for rough surfaces
+pub const MIRROR_FAR: f32 = 60_000.0; // studs: the sky's distance in it (16-bit floats end at 65504)
+pub const MIRROR_REACH: f32 = 160.0; // studs a reflected ray is followed
+pub const MIRROR_STEPS: f32 = 16.0; // steps at most along it
+pub const MIRROR_STEP_PX: f32 = 5.0; // and this many of the kept picture's pixels at least between them
+pub const MIRROR_THICK: [f32; 2] = [0.8, 0.02]; // how thick what is on the screen is taken to be: studs, and more per stud away
+pub const MIRROR_ROUGH: [f32; 2] = [0.3, 0.5]; // roughness from which reflections of the screen fade, and where they are gone
+pub const MIRROR_BACK: [f32; 2] = [0.1, 0.5]; // cosine between the reflected ray and the way to the camera: from here they fade, and where they are gone
+pub const MIRROR_LEAST: [f32; 2] = [0.03, 0.06]; // shares of the reflected light a surface shows: none is traced below the first, all counts from the second
+pub const MIRROR_SPREAD: f32 = 0.7; // how wide a rough surface's reflection gets: studs a stud on, times roughness²
+pub const MIRROR_EDGE: f32 = 0.12; // share of the picture over which they fade at its edges
 pub const GRID_OPEN_GAIN: f32 = 1.4; // Low: 4-stud voxels count a lamp's own housing and the wall beside it as blocking; 1 / this of a lamp's light in the grid already counts as in the open
 pub const METAL_LOW_SHARE: f32 = 0.35; // Low and Medium have no reflections: metal shows this share of diffuse light instead, so it is as bright as on High (checks/renderer, views 3 and 5)
 

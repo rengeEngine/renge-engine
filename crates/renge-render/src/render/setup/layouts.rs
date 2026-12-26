@@ -180,6 +180,11 @@ impl Layouts {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D3, multisampled: false,
                 }),
+                // Reflections of the last frame (mirror.rs).
+                frag(25, wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
+                }),
                 // Studio's per-material constants and detiling noise (MaterialArrays).
                 frag(
                     18,

@@ -644,6 +644,8 @@ pub fn globals(
         moon_disc: moon_u.extend(moon_tan_half).to_array(),
         moon_disc_color: moon_disc_lin.extend(0.0).to_array(),
         bounce: Default::default(),
+        mirror_vp: [[0.0; 4]; 4],
+        mirror: [0.0; 4],
         sky_top: (sq(mech::SKY_GRADIENT_TOP)).extend(1.0).to_array(),
         sky_horizon: (sq(mech::SKY_GRADIENT_HORIZON)).extend(1.0).to_array(),
         params: [

@@ -298,7 +298,8 @@ list of its stages. Each stage has a file:
 
 Stages share two plain structs: `Shown` is what holds for the whole frame (camera, size,
 settings), `Listed` is what it will draw. After the picture come `render/post.rs`
-(bloom, the final picture), `motion.rs`, `upscale.rs` and `bounce.rs`.
+(bloom, the final picture), `motion.rs`, `upscale.rs` and `bounce.rs`. `mirror.rs` keeps
+each finished scene for the next frame's reflections.
 
 | Elsewhere in `render/` | |
 |---|---|
