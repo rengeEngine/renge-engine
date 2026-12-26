@@ -1,0 +1,33 @@
+name: Website
+
+# Puts website/ on GitHub Pages. In the repository's settings, Pages > Source has
+# to be "GitHub Actions".
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['website/**', '.github/workflows/website.yml']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: website
+      - id: pages
+        uses: actions/deploy-pages@v4
