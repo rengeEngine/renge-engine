@@ -1282,6 +1282,77 @@ fn a_shiny_floor_reflects_the_wall_behind_it() {
     assert!(r.mirror.is_none(), "off still keeps the last frame");
 }
 
+/// A low box beside a lamp darkens the floor right behind it, where the setting
+/// has contact shadows, and nothing further away.
+#[test]
+fn a_low_box_shades_the_floor_where_it_stands() {
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    if r.reduced {
+        return;
+    }
+    // Without its shadow map, which would shade the same place.
+    r.lshadow.disabled = true;
+    for (pos, size) in [
+        (Vec3::new(0.0, -2.0, 0.0), Vec3::new(60.0, 4.0, 60.0)),
+        (Vec3::new(0.0, 0.25, -6.0), Vec3::new(1.0, 0.5, 4.0)),
+    ] {
+        r.set_item(Ref::new(), vec![part(block.clone(), MeshKind::Block, pos, size)]);
+    }
+    let lamp = LightRaw {
+        pos_range: [-8.0, 6.0, -6.0, 60.0],
+        color: [3.0, 3.0, 3.0, 0.0],
+        dir: [0.0, -1.0, 0.0, 0.0],
+        surface_u: [1.0, 0.0, 0.0, 0.0],
+        surface_v: [0.0, 0.0, 1.0, 0.0],
+        extra: [0.0, 0.0, 1.0, 0.0],
+    };
+    // The floor at x, in the middle of the picture.
+    let mut floor = |level: u8, x: f32| {
+        let cam = Vec3::new(x, 5.0, 0.0);
+        let dir = (Vec3::new(x, 0.0, -6.0) - cam).normalize();
+        let proj = Mat4::perspective_infinite_reverse_rh(1.0, 16.0 / 9.0, renge_core::mech::NEAR);
+        let mut globals: Globals = bytemuck::Zeroable::zeroed();
+        let rel = proj * Mat4::look_to_rh(Vec3::ZERO, dir, Vec3::Y);
+        globals.view_proj = rel.to_cols_array_2d();
+        globals.inv_view_proj = rel.inverse().to_cols_array_2d();
+        globals.cam_pos = [cam.x, cam.y, cam.z, 0.0];
+        globals.params = [1.0, 1.0, 0.0, 0.0];
+        globals.env_spec[2] = 1.0; // Realistic lighting
+        globals.sun_dir = [0.0, 1.0, 0.0, 0.0];
+        globals.perf = [2.0, 0.0, 0.0, 0.0];
+        let frame = Frame {
+            globals,
+            postfx: Default::default(),
+            quality: Some(crate::quality::Profile::at(level)),
+            cull_view_proj: Mat4::perspective_rh(1.0, 16.0 / 9.0, 0.1, 1000.0) * Mat4::look_to_rh(cam, dir, Vec3::Y),
+            fov_y: 1.0,
+            lights: &[lamp],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(cam, dir, [0.5 * 16.0 / 9.0, 0.5], Vec3::Y, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        for _ in 0..3 {
+            r.render(&rs, [640, 360], &frame);
+            r.finish_frame(&rs);
+        }
+        let (w, h, px) = r.read_frame(&rs).expect("read_frame");
+        i32::from(px[(h as usize / 2 * w as usize + w as usize / 2) * 4])
+    };
+    let (off, on) = (floor(18, 0.75), floor(21, 0.75));
+    assert!(off > 40, "the lamp doesn't light the floor: {off}");
+    assert!(on * 2 < off, "no shadow behind the box: {on}, without the setting {off}");
+    let (off, on) = (floor(18, 4.0), floor(21, 4.0));
+    assert!(on.abs_diff(off) < 4, "the open floor went from {off} to {on}");
+}
+
 /// Shader constants that say "mech::NAME" match that value.
 #[test]
 fn lamp_constants_match_mech() {

@@ -3,7 +3,8 @@
 //! ray through that picture (shaders/scene surroundings.wgsl `mirrored`) and
 //! shows what it meets; where it meets nothing it reflects the surroundings
 //! as before. A surface that isn't shiny, and the setting being off, cost
-//! nothing.
+//! nothing. Its distances also serve the shadows where things touch
+//! (shaders/scene contact.wgsl).
 
 use bytemuck::{Pod, Zeroable};
 use egui_wgpu::wgpu;
@@ -57,12 +58,23 @@ pub struct Mirror {
     first_bg: wgpu::BindGroup,
     smaller_bgs: Vec<wgpu::BindGroup>,
     taken: Option<Taken>,
+    /// Frames kept.
+    count: u32,
+    /// What it is kept for.
+    pub uses: Uses,
+}
+
+/// What wants the last frame.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Uses {
+    pub reflections: bool,
+    pub contact: bool,
 }
 
 impl Mirror {
-    pub fn new(device: &wgpu::Device, size: [u32; 2], samples: u32, scene: &wgpu::TextureView, depth: &wgpu::TextureView) -> Self {
+    pub fn new(device: &wgpu::Device, size: [u32; 2], samples: u32, scene: &wgpu::TextureView, depth: &wgpu::TextureView, uses: Uses) -> Self {
         let half = size.map(|n| n.div_ceil(2).max(1));
-        let count = (half[0].min(half[1]).max(1).ilog2() + 1).min(mech::MIRROR_MIPS);
+        let count = (half[0].min(half[1]).max(1).ilog2() + 1).min(if uses.reflections { mech::MIRROR_MIPS } else { 1 });
         let tex = texture(device, half, count);
         let mips: Vec<_> = (0..count)
             .map(|n| tex.create_view(&wgpu::TextureViewDescriptor { base_mip_level: n, mip_level_count: Some(1), ..Default::default() }))
@@ -127,7 +139,7 @@ impl Mirror {
                 })
             })
             .collect();
-        Self { size, samples, view: tex.create_view(&Default::default()), mips, keep, first, smaller, first_bg, smaller_bgs, taken: None }
+        Self { size, samples, view: tex.create_view(&Default::default()), mips, keep, first, smaller, first_bg, smaller_bgs, taken: None, count: 0, uses }
     }
 
     pub fn fits(&self, size: [u32; 2], samples: u32) -> bool {
@@ -139,12 +151,24 @@ impl Mirror {
     }
 
     /// Where a point (from this frame's camera) was in the kept picture, and
-    /// x 1 = there is one, y how many of its pixels a stud covers a stud away.
-    pub fn globals(&self, camera: Vec3) -> ([[f32; 4]; 4], [f32; 4]) {
+    /// x 1 = to reflect, w for contact shadows
+    /// (`contact`), y how many of its pixels
+    /// a stud covers a stud away.
+    pub fn globals(&self, camera: Vec3, upscaled: bool) -> ([[f32; 4]; 4], [f32; 4]) {
         let Some(t) = self.taken else { return Default::default() };
         let from = t.view_proj * Mat4::from_translation(camera - t.camera);
         let pixels = t.view_proj.row(1).truncate().length() * self.size[1] as f32 * 0.25;
-        (from.to_cols_array_2d(), [1.0, pixels, self.mips.len() as f32 - 1.0, 0.0])
+        (from.to_cols_array_2d(), [f32::from(self.uses.reflections), pixels, self.mips.len() as f32 - 1.0, self.contact(upscaled)])
+    }
+
+    /// 0 off; 0.25 on; from 1 up on with upscaling, and the part
+    /// after the point goes through 0 to 1 from frame to frame.
+    fn contact(&self, upscaled: bool) -> f32 {
+        match (self.uses.contact, upscaled) {
+            (false, _) => 0.0,
+            (true, false) => 0.25,
+            (true, true) => 1.0 + (self.count % 64) as f32 * 0.618_034 % 1.0,
+        }
     }
 
     /// Keeps the scene as it is now. `k`: what its colours are stored times.
@@ -179,5 +203,6 @@ impl Mirror {
             pass.draw(0..3, 0..1);
         }
         self.taken = Some(Taken { view_proj, camera });
+        self.count = self.count.wrapping_add(1);
     }
 }

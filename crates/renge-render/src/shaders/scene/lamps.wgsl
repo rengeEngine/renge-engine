@@ -235,7 +235,12 @@ fn local_lights(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 
 // DefaultUnifiedTiledFS.8 clustered local-light BRDF: each light has the
 // same GGX and Schlick terms as Lamp0, and removes reflected diffuse energy.
-struct LocalPbr { diffuse: vec3<f32>, specular: vec3<f32> };
+// Of them the strongest that casts shadows, for contact.wgsl: its light, how
+// strong it and the next one are, the way to it and how far it is.
+struct LocalPbr {
+    diffuse: vec3<f32>, specular: vec3<f32>,
+    first: vec3<f32>, first_specular: vec3<f32>, most: f32, next: f32, way: vec4<f32>,
+};
 // SPEC_GLOBALS: the frame-wide conditions part_shade branches on, fixed
 // per pipeline (render/ spec_mask): bit 1 perf.x < 0.5 (low tier), 2
 // perf.x < 1.5, 4 perf.w > 0.5 (Automatic), 8 lamp1.w > 1.5 (flat), 16
@@ -250,9 +255,7 @@ fn spec_pred(bit: u32, dynamic: bool) -> bool {
 
 fn local_pbr(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32,
              f0: vec3<f32>, kd: f32, ss: f32) -> LocalPbr {
-    var result: LocalPbr;
-    result.diffuse = vec3<f32>(0.0);
-    result.specular = vec3<f32>(0.0);
+    var result = LocalPbr();
     if (spec_pred(16u, g.sun_color.w > 0.5) || !spec_pred(32u, g.env_spec.z > 0.5)) {
         result.diffuse = local_lights(world, n);
         return result;
@@ -314,8 +317,22 @@ fn local_pbr(world: vec3<f32>, n: vec3<f32>, v: vec3<f32>, rough: f32,
         let fresnel = vec3<f32>(edge) + f0 * (1.0 - edge);
         let denominator = (nh * a - nh) * nh + 1.0;
         let distribution = a_num / (denominator * denominator * (lh * 3.0 + 0.5) * (nh * 0.75 + 0.25));
-        result.diffuse += (vec3<f32>(kd) - fresnel * ss_kd) * radiance;
-        result.specular += fresnel * distribution * radiance;
+        let diffuse = (vec3<f32>(kd) - fresnel * ss_kd) * radiance;
+        let specular = fresnel * distribution * radiance;
+        result.diffuse += diffuse;
+        result.specular += specular;
+        if (light.extra.w >= 0.0 || light.extra.z > 0.5) {
+            let strong = radiance.r + radiance.g + radiance.b;
+            if (strong > result.most) {
+                result.next = result.most;
+                result.most = strong;
+                result.first = diffuse;
+                result.first_specular = specular;
+                result.way = vec4<f32>(direction, d);
+            } else {
+                result.next = max(result.next, strong);
+            }
+        }
     }
     return result;
 }

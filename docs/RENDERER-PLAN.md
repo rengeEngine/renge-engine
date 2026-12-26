@@ -53,8 +53,8 @@ Targets are for an M4 at full screen (2940 × 1912).
 | Preset | What it draws | Frames a second | ms a frame |
 |---|---|---|---|
 | Low | clean and simple: sun shadows, basic light, 75% resolution | 120 | 8.3 |
-| Medium | and cheap bounced light, contact shadows | 90 | 11.1 |
-| High | and reflections, some lamp shadows, light haze | 75 | 13.3 |
+| Medium | and cheap bounced light | 90 | 11.1 |
+| High | and reflections, contact shadows, some lamp shadows, light haze | 75 | 13.3 |
 | Ultra | all of it in full, and surface depth | 60 or more | 16.7 |
 | Extreme (new) | native resolution, more rays and bounces, more lamp shadows, sharper reflections | no target; for powerful cards | |
 
@@ -74,7 +74,7 @@ After each step: before and after pictures and timings, and a stop until they ar
 3. **Fewer pixels, same sharpness** (done in 0.20). AMD's FSR 3.1, which runs on every card, chosen over MetalFX and one of our own. High and Ultra use it; [the results](../checks/renderer/results/0.20.0/README.md) have the pictures and times. On an M4 at full screen it takes 4.4 ms whatever the scene, which is more than it saves on Low and Medium today, so those draw as before. The more the next steps make each pixel cost, the more it saves. DLSS (NVIDIA cards only) isn't in: its licence and testing are still open.
 4. **Light that bounces** (done in 0.21). Two grids of cells around the camera store the light arriving there. A few hundred are updated each frame by tracing rays through a simplified copy of the level in a compute shader, which needs no ray tracing hardware. Every preset has it, so that all show the same room; they differ in how soon a change has settled. [The results](../checks/renderer/results/0.21.0/README.md) have the pictures and times.
 5. **Reflections** (first part built). Shiny surfaces follow a ray through the last frame's picture; where it leaves the picture, the environment map stands in as before. On in High and Ultra, with a setting of its own. On an M4 at full screen it adds 0.3 to 0.9 ms: on High view 1 went from 84 to 80 frames a second, view 3 from 85 to 78, and view 4 from 73 to 67, which was under the target already. Still open: the light points for what is off the screen, and terrain and water, which don't trace rays yet.
-6. **Shadows from lamps.** A budget of shadow maps, redrawn only when something in them moved, and small shadows where things touch.
+6. **Shadows from lamps.** A budget of shadow maps, redrawn only when something in them moved, and small shadows where things touch. The small shadows are built: each surface looks a short way toward the light that is strongest there, through the last frame's distances. On in High and Ultra, with a setting of its own. On an M4 at full screen they add about 0.9 ms: on High view 4 went from 75 to 70 frames a second. Medium has none: it doesn't keep the last frame, and its lamps are lit another way.
 7. **Air and camera.** Haze, light beams, exposure that adapts, a film-like brightness curve.
 8. **Surface depth.** The height maps the materials already have become visible relief.
 

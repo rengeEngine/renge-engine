@@ -299,7 +299,7 @@ list of its stages. Each stage has a file:
 Stages share two plain structs: `Shown` is what holds for the whole frame (camera, size,
 settings), `Listed` is what it will draw. After the picture come `render/post.rs`
 (bloom, the final picture), `motion.rs`, `upscale.rs` and `bounce.rs`. `mirror.rs` keeps
-each finished scene for the next frame's reflections.
+each finished scene for the next frame's reflections and contact shadows.
 
 | Elsewhere in `render/` | |
 |---|---|
@@ -311,9 +311,10 @@ each finished scene for the next frame's reflections.
 | `targets.rs` | the textures a frame is drawn into |
 | `vf.rs` | ViewportFrames |
 
-The scene's shader is one program in 24 files, `shaders/scene/*.wgsl`, joined in the order
+The scene's shader is one program in 25 files, `shaders/scene/*.wgsl`, joined in the order
 `shaders/mod.rs` lists them. They see each other's functions. Lighting is in `surroundings.wgsl`
-(sky, reflections, bounced light), `sun.wgsl` and `lamps.wgsl`; how a surface uses it is in
+(sky, reflections, bounced light), `sun.wgsl`, `lamps.wgsl` and `contact.wgsl`
+(shadows where things touch); how a surface uses it is in
 `parts.wgsl`, `parts_low.wgsl` (Low), `terrain.wgsl` and `water.wgsl`.
 
 To add an effect: a file for its passes, a stage in the outline, a setting in

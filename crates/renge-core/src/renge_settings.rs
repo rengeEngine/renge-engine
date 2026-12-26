@@ -295,7 +295,7 @@ fn percent(key: &str) -> u64 {
 /// Settings page, and `UserGameSettings:GetOptions` for a menu of the game's own).
 pub const PLAYER_OPTIONS: [(&str, &[&str]); 5] = [
     ("Picture", &["resolution", "upscaling", "antialiasing", "texture_filter", "brightness", "contrast", "saturation"]),
-    ("Lighting", &["detail", "bounced_light", "reflections", "shadows", "ssao", "bloom"]),
+    ("Lighting", &["detail", "bounced_light", "reflections", "shadows", "contact_shadows", "ssao", "bloom"]),
     ("World", &["draw_distance", "object_detail", "grass", "particles", "clouds"]),
     ("Effects", &["effects", "depth_of_field", "sun_rays", "blur"]),
     ("Display", &["fps", "present", "show_fps"]),
@@ -313,6 +313,7 @@ pub const PRESET_VALUES: &[(&str, [&str; 4])] = &[
     ("ssao", ["off", "off", "on", "on"]),
     ("reflections", ["off", "off", "on", "on"]),
     ("shadows", ["low", "reduced", "full", "full"]),
+    ("contact_shadows", ["off", "off", "on", "on"]),
     ("grass", ["off", "reduced", "full", "full"]),
     ("bloom", ["off", "on", "on", "on"]),
     ("draw_distance", ["near", "medium", "far", "max"]),
@@ -373,6 +374,7 @@ pub const OPTS: &[Opt] = &[
     Opt { key: "ssao", cat: "Performance", label: "Ambient occlusion", desc: "Darkens creases and corners. Off skips the screen-space pass, which costs several milliseconds a frame on a weak graphics chip.", env: "RENGE_PERF_SSAO", kind: OptKind::Choice(&[("on", "On"), ("off", "Off")]) },
     Opt { key: "reflections", cat: "Performance", label: "Reflections", desc: "Metal, glass and polished or wet floors reflect the room around them. They can only show what is on the screen; the rest is a blurry stand-in, as with Off. Needs High shading detail.", env: "RENGE_PERF_REFLECTIONS", kind: OptKind::Choice(ON_OFF) },
     Opt { key: "shadows", cat: "Performance", label: "Shadow quality", desc: "How sharp sun shadows are. Off also turns off shadows from other lights.", env: "RENGE_PERF_SHADOWS", kind: OptKind::Choice(&[("full", "High"), ("reduced", "Medium"), ("low", "Low"), ("off", "Off")]) },
+    Opt { key: "contact_shadows", cat: "Performance", label: "Contact shadows", desc: "Fine shadows where things touch, so small ones stand on the floor instead of floating over it. From the strongest light at each place, and only of what is on the screen. Needs High shading detail and shadows.", env: "RENGE_PERF_CONTACT_SHADOWS", kind: OptKind::Choice(ON_OFF) },
     Opt { key: "grass", cat: "Performance", label: "Grass detail", desc: "Reduced grows fewer blades over a shorter distance.", env: "RENGE_PERF_GRASS", kind: OptKind::Choice(&[("full", "Full"), ("reduced", "Reduced"), ("off", "Off")]) },
     Opt { key: "bloom", cat: "Performance", label: "Glow effects", desc: "Controls the bloom glow around bright surfaces.", env: "RENGE_PERF_BLOOM", kind: OptKind::Choice(&[("on", "On"), ("off", "Off")]) },
     Opt { key: "antialiasing", cat: "Performance", label: "Anti-aliasing", desc: "Smooths jagged edges. MSAA is the sharpest and costs the most; FXAA is nearly free and a little soft. Automatic uses 4x MSAA, or FXAA at Low shading detail.", env: "RENGE_PERF_ANTIALIASING", kind: OptKind::Choice(&[("auto", "Automatic"), ("msaa4", "MSAA 4x"), ("msaa2", "MSAA 2x"), ("fxaa", "FXAA"), ("off", "Off")]) },

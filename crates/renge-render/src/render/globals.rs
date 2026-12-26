@@ -82,7 +82,8 @@ pub struct Globals {
     /// xyz: a place in the open in the camera's room (bounce.rs eye).
     pub bounce_eye: [f32; 4],
     /// Reflections of the last frame (mirror.rs): from this camera to where a
-    /// point was in it; x on, y its pixels a stud a stud away, z its last mip.
+    /// point was in it; x on, y its pixels a stud a stud away, z its last mip,
+    /// w over 0 (mirror.rs `contact`): shadows where things touch (shaders/scene contact.wgsl) on.
     pub mirror_vp: [[f32; 4]; 4],
     pub mirror: [f32; 4],
 }

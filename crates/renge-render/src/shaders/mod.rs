@@ -14,6 +14,7 @@ pub const SCENE: &str = concat!(
     include_str!("scene/part_vertex.wgsl"),
     include_str!("scene/sun.wgsl"),
     include_str!("scene/surroundings.wgsl"),
+    include_str!("scene/contact.wgsl"),
     include_str!("scene/lamps.wgsl"),
     include_str!("scene/lamp_faces.wgsl"),
     include_str!("scene/surfaces.wgsl"),

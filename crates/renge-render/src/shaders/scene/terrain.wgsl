@@ -671,6 +671,11 @@ fn terrain_shade(in: TerrainOut) -> vec4<f32> {
     let fr = e5 + f0 * (1.0 - e5);
     let terrain_b = bounced(in_world, n0, n);
     let sky_diffuse = (1.0 - fe * sS) * (env_cube(n, sv) * (1.0 - terrain_b.w) + terrain_b.rgb);
+    var terrain_local = local_pbr(in_world, select(n, n0, g.sun_color.w > 0.5), v, rough, f0, 1.0 - metal, sS);
+    let left = touched(in_world, n0, (g.sun_color.r + g.sun_color.g + g.sun_color.b) * g.sun_dir.w * ndl * shadow, terrain_local);
+    shadow *= left.x;
+    terrain_local.diffuse -= terrain_local.first * (1.0 - left.y);
+    terrain_local.specular -= terrain_local.first_specular * (1.0 - left.y);
     let sun_diffuse = (1.0 - fr * sS) * g.sun_color.rgb * g.sun_dir.w * ndl * shadow;
     var light = (sky_diffuse + sun_diffuse) * (1.0 - metal)
         + g.ambient.rgb + g.outdoor.rgb * sv * sky_gain() * (1.0 - terrain_b.w) + glow;
@@ -679,7 +684,6 @@ fn terrain_shade(in: TerrainOut) -> vec4<f32> {
     if (g.sun_color.w > 0.5 && g.env_spec.z <= 0.5) {
         light += g.lamp1.rgb * max(-dot(n, l), 0.0);
     }
-    let terrain_local = local_pbr(in_world, select(n, n0, g.sun_color.w > 0.5), v, rough, f0, 1.0 - metal, sS);
     light += terrain_local.diffuse;
     var c = base * light;
     // Sun highlight: GGX (a = roughness⁴), and the prefiltered environment

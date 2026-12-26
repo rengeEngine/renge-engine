@@ -187,9 +187,12 @@ impl Renderer {
             self.upscaler.take_if(|u| upscale.is_none_or(|ask| !u.fits(ask, size, out)));
         }
         self.ensure_target(rs, size, out, samples);
-        let reflections = !frame.wireframe && detail >= 2.0
-            && frame.quality.map_or_else(|| renge_core::renge_settings::performance_value("reflections") != "off", |q| q.reflections());
-        self.reflect(&rs.device, reflections);
+        let on = |key: &str, automatic: fn(crate::quality::Profile) -> bool| !frame.wireframe && detail >= 2.0
+            && frame.quality.map_or_else(|| renge_core::renge_settings::performance_value(key) != "off", automatic);
+        self.reflect(&rs.device, crate::mirror::Uses {
+            reflections: on("reflections", |q| q.reflections()),
+            contact: on("contact_shadows", |q| q.contact_shadows()),
+        });
         self.shift = [0.0; 2];
         if let Some(ask) = upscale {
             let upscaler = self.upscaler.get_or_insert_with(|| crate::upscale::Upscaler::new(&rs.device, ask, size, out));
@@ -297,7 +300,7 @@ impl Renderer {
         let cam = Vec3::from_slice(&globals.cam_pos[..3]);
         globals.bounce_eye = self.bounce.as_ref().map_or(cam, |b| b.eye(cam)).extend(0.0).to_array();
         if let Some(m) = self.mirror.as_ref().filter(|_| !self.motion.away) {
-            (globals.mirror_vp, globals.mirror) = m.globals(self.last_cam_pos);
+            (globals.mirror_vp, globals.mirror) = m.globals(self.last_cam_pos, upscale.is_some());
         }
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
         self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, mirror: [0.0; 4], ..globals });

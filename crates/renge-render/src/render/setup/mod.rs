@@ -733,18 +733,18 @@ impl Renderer {
 
     /// Reflections of the last frame (mirror.rs), made for the scene's target
     /// or let go. Other windows and monitors have none.
-    pub(super) fn reflect(&mut self, device: &wgpu::Device, want: bool) {
+    pub(super) fn reflect(&mut self, device: &wgpu::Device, uses: crate::mirror::Uses) {
         if self.motion.away {
             return;
         }
         let Some(t) = self.target.as_ref() else { return };
-        let want = want && !self.reduced && !self.tight && self.caps.backend != wgpu::Backend::Gl && !crate::gpu_health::oom_seen();
+        let want = uses != Default::default() && !self.reduced && !self.tight && self.caps.backend != wgpu::Backend::Gl && !crate::gpu_health::oom_seen();
         match &self.mirror {
             None if !want => return,
-            Some(m) if want && m.fits(t.size, t.samples) && self.mirror_of == Some(t.hdr_view.clone()) => return,
+            Some(m) if want && m.uses == uses && m.fits(t.size, t.samples) && self.mirror_of == Some(t.hdr_view.clone()) => return,
             _ => {}
         }
-        self.mirror = want.then(|| crate::mirror::Mirror::new(device, t.size, t.samples, &t.hdr_view, &t.depth));
+        self.mirror = want.then(|| crate::mirror::Mirror::new(device, t.size, t.samples, &t.hdr_view, &t.depth, uses));
         self.mirror_of = want.then(|| t.hdr_view.clone());
         self.mirror_view = self.mirror.as_ref().map_or_else(|| crate::mirror::none(device), |m| m.view().clone());
         self.rebind_globals(device);

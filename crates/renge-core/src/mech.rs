@@ -1232,6 +1232,13 @@ pub const LAMP0_GAIN: f32 = 0.9; // Lamp0 = this × Brightness × mix(k², k², 
 pub const LAMP1_GAIN: f32 = 0.36; // Lamp1 = this × Brightness × mix(k², 0, ColorShift_Bottom²): lights faces turned away from Lamp0
 pub const LAMP_COLOR_MEAN: f32 = 0.3333; // the colour mix's channel mean factor
 pub const LAMP_MOON_BELOW_SUN_Y: f32 = -0.3; // Lamp0 switches from sun to moon (-x, -y, +z) once sun.y drops below this
+// Shadows where things touch (shaders/scene contact.wgsl).
+pub const CONTACT_REACH: f32 = 1.5; // studs toward the light: shadow maps show what is further off
+pub const CONTACT_STEPS: [f32; 2] = [8.0, 24.0]; // looks at most along the way with upscaling and without,
+pub const CONTACT_STEP_PX: f32 = 1.5; // and this many of the kept picture's pixels between them
+pub const CONTACT_THICK: [f32; 2] = [0.3, 0.02]; // how thick what is on the screen is taken to be: studs, and more per stud away
+pub const CONTACT_PIXELS: [f32; 2] = [3.0, 8.0]; // the kept picture's pixels the way covers: none below the first, all from the second
+pub const CONTACT_LEAD: f32 = 0.35; // a light's shadow shows whole where it is this share stronger than the next; equal lights have none, or it would jump from one to the other
 // Reflections of what is on the screen (renge-render mirror.rs).
 pub const MIRROR_MIPS: u32 = 6; // smaller copies of the last frame, for rough surfaces
 pub const MIRROR_FAR: f32 = 60_000.0; // studs: the sky's distance in it (16-bit floats end at 65504)

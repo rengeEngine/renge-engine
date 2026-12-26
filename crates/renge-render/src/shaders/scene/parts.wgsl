@@ -637,7 +637,7 @@ fn part_shade(in: PartOut) -> vec4<f32> {
             let spec_cover = cover * select(cover, 1.0, spec_pred(16u, g.sun_color.w > 0.5));
             sun_spec = fs * dterm * ndl * shadow * g.sun_color.rgb * g.sun_dir.w * spec_cover;
         }
-        let sun_light = g.sun_color.rgb * g.sun_dir.w * ndl * shadow;
+        var sun_light = g.sun_color.rgb * g.sun_dir.w * ndl * shadow;
         // CPU always writes Lamp1, but only
         // the non-EVSM Voxel part shaders (variant .3: LightingStyle = Soft,
         // PrioritizeLightingQuality = false) read Lamp1; every EVSM ShadowMap
@@ -651,11 +651,16 @@ fn part_shade(in: PartOut) -> vec4<f32> {
         let b = bounced(in_world, geo_n, n);
         let env_diffuse = select((kd - fe * sS * kd) * (env_cube(n, sv) * (1.0 - b.w) + b.rgb), b.rgb, material_lq)
             * select(1.0, glass_alpha, is_glass);
+        var local = local_pbr(in_world, select(n, geo_n, spec_pred(16u, g.sun_color.w > 0.5) && !own_material), v, rough, f0, kd, sS);
+        let left = touched(in_world, geo_n, sun_light.r + sun_light.g + sun_light.b, local);
+        sun_light *= left.x;
+        sun_spec *= left.x;
+        local.diffuse -= local.first * (1.0 - left.y);
+        local.specular -= local.first_specular * (1.0 - left.y);
         var light = (env_diffuse
             + g.ambient.rgb + g.outdoor.rgb * sv * sky_gain() * (1.0 - b.w)) * material_ao
             + (kd - fs * sS * kd) * sun_light
             + g.lamp1.rgb * kd * back;
-        let local = local_pbr(in_world, select(n, geo_n, spec_pred(16u, g.sun_color.w > 0.5) && !own_material), v, rough, f0, kd, sS);
         light += local.diffuse;
         sun_spec += local.specular;
         // RENGE_SHADE_DEBUG light / local / sun / ambient: that light alone, no albedo.

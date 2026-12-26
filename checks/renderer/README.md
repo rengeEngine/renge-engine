@@ -75,6 +75,15 @@ to be one piece. In view 3 metal shows its surroundings and dull walls don't shi
 Only what is on the screen can be reflected; toward the edges, and for what is hidden, it fades to the blurry
 surroundings, as with the setting off.
 
+## Contact shadows
+
+[contact.luau](contact.luau) builds a table with small things on and around it: under a lamp, or outside with
+`SUN = true`. Everything has to stand on what it touches: the rod, the table's legs, the can and the plank each have a
+shadow that starts right at them. Nothing may darken where nothing is near. Compare with
+`RENGE_PERF_CONTACT_SHADOWS=off`, at full screen, and with the camera moving.
+
+They come from the strongest light at each place, and only from what is on the screen.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and
