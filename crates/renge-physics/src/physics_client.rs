@@ -814,8 +814,7 @@ impl ClientSim {
                 f.retain(|r| !(c2s.contains_key(r) && !self.local_unanchored.contains(r) && self.near.contains_key(r)));
             }
             if !p.parts.is_empty() {
-                p.world.detect_collisions(&(), &());
-                p.broadphase_dirty = false;
+                p.refresh_queries();
             }
         }
         p.sync_terrain_colliders();
@@ -1487,7 +1486,7 @@ impl ClientSim {
         // Nothing of its own to move: skip the solver (the usual case). Broad-phase
         // refresh is deferred to `ensure_broadphase` right before `query_pipeline()`
         // is actually called (`extract_remote_link` / `link_client_bodies`), so
-        // moving anchored/VFX parts at 200+ Hz never pay full `detect_collisions`
+        // moving anchored/VFX parts at 200+ Hz never pay a full `refresh_queries`
         // when no client-link spatial query runs.
         if p.asms.is_empty() {
             return StepResult::default();
@@ -1503,8 +1502,7 @@ impl ClientSim {
         if let Some(p) = self.physics.as_mut() {
             if p.broadphase_dirty && !p.parts.is_empty() {
                 let _b = renge_core::bench::scope("pc_broad");
-                p.world.detect_collisions(&(), &());
-                p.broadphase_dirty = false;
+                p.refresh_queries();
             }
         }
     }
@@ -1846,7 +1844,7 @@ mod tests {
         assert!(!sim.physics().unwrap().broadphase_dirty, "query must flush broadphase_dirty");
         assert!(statics.iter().any(|s| s.part == local_part), "local floor must be queryable");
 
-        // Second idle step must keep broadphase clean (no redundant detect_collisions).
+        // Second idle step must keep broadphase clean (no redundant refresh_queries).
         sim.step(&server, &server_doc, &mut client_doc, &s2c, &c2s, &[], 1.0 / 60.0);
         assert!(!sim.physics().unwrap().broadphase_dirty);
 

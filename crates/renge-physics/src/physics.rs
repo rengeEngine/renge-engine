@@ -1405,7 +1405,7 @@ pub struct Physics {
     /// Full rebuilds index the batch together in `prime`.
     query_live: bool,
     /// True whenever colliders/bodies changed since the last broad-phase update
-    /// (`detect_collisions` / `step`), allowing idle static `ClientSim` worlds
+    /// (`refresh_queries` / `step`), allowing idle static `ClientSim` worlds
     /// to skip redundant broad-phase/narrow-phase passes every display frame.
     pub(crate) broadphase_dirty: bool,
     /// The parts whose overlaps something hears (play.rs `sync_touch_interest`); None:
@@ -5093,7 +5093,23 @@ impl Physics {
     pub fn sync_guest_colliders(&mut self, mirror: &mut Document) {
         self.sync(mirror);
         self.sync_terrain_colliders();
-        self.world.detect_collisions(&(), &());
+        self.refresh_queries();
+    }
+
+    /// Brings the broad phase and contacts up to date between steps; no time passes.
+    /// (Not rapier's `detect_collisions`: that is for worlds that never step. It takes
+    /// in what changed without telling the islands, so a new body stays out of the
+    /// simulation and a new contact joins nothing.)
+    pub(crate) fn refresh_queries(&mut self) {
+        let owner_hooks = hum_body::OwnerHooks(&self.hums.roles, self.gravity, &self.hums.mid, &self.link, &self.by_collider, &self.stepping);
+        let world = &mut self.world;
+        let dt = std::mem::replace(&mut world.integration_parameters.dt, 0.0);
+        with_inline_pool(|pool| match pool {
+            Some(pool) => pool.install(|| world.step_with_events(&owner_hooks, &())),
+            None => world.step_with_events(&owner_hooks, &()),
+        });
+        world.integration_parameters.dt = dt;
+        self.broadphase_dirty = false;
     }
 
     /// A grant is valid for one body lifetime. Rebuilding a body clears
@@ -11923,6 +11939,41 @@ mod tests {
             x_ice > x_asphalt + 5.0,
             "expected Ice terrain slide ({x_ice}) >> Asphalt terrain slide ({x_asphalt})"
         );
+    }
+
+    /// A part made or moved just before a refresh is in the simulation, and queries see it.
+    #[test]
+    fn a_part_seen_first_by_a_refresh_still_falls() {
+        let mut doc = Document::new_place();
+        let ws = doc.workspace().unwrap();
+        let mut p = Physics::new(&mut doc);
+        let mut made: Vec<(Ref, Vec3)> = Vec::new();
+        for n in 0..20 {
+            // (Enough moves for rapier to put its tree in order in between.)
+            for (r, at) in &mut made {
+                at.y += 3.0;
+                doc.set_prop_live(*r, ustr("CFrame"), Variant::CFrame(Xform { pos: *at, rot: Mat3::IDENTITY }.to_cframe()));
+            }
+            for k in 0..4 {
+                let at = Vec3::new(n as f32 * 8.0, 60.0, k as f32 * 8.0);
+                let r = doc.dom.insert(ws, part("Falls", at, false));
+                doc.mark_tree(r);
+                made.push((r, at));
+            }
+            p.sync(&mut doc);
+            p.refresh_queries();
+            for &(r, at) in &made {
+                let ray = rp::Ray::new(rv(at + Vec3::Y * 20.0), rv(-Vec3::Y));
+                let hit = p.world.query_pipeline().cast_ray(&ray, 40.0, true).map(|(c, _)| p.by_collider[&c]);
+                assert_eq!(hit, Some(r), "after refresh {n}");
+            }
+        }
+        for _ in 0..30 {
+            p.step(&mut doc, 1.0 / 60.0);
+        }
+        for (r, at) in made {
+            assert!(xform_of(&doc, r).unwrap().pos.y < at.y - 5.0);
+        }
     }
 
     #[test]

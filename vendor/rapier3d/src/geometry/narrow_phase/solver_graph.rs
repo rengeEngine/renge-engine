@@ -324,9 +324,7 @@ impl NarrowPhase {
         // in the order they got here.
         unsafe {
             let place = |c: &ContactRef| {
-                let pair = &(*edges_ptr.add(c.edge as usize)).weight;
-                let m = &pair.solver_manifolds()[c.manifold as usize];
-                (pair.rigid().map(|r| r.solve_order), m.subshape1, m.subshape2, c.manifold)
+                Self::overflow_place(&(*edges_ptr.add(c.edge as usize)).weight, c.manifold)
             };
             let list = graph.overflow_mut();
             if !list.is_sorted_by_key(place) {
@@ -378,6 +376,15 @@ impl NarrowPhase {
         self.debug_validate_solver_graph(full_rebuild, multibody_joints);
         #[cfg(debug_assertions)]
         self.debug_validate_force_event_pairs(colliders);
+    }
+
+    /// (renge) Where a manifold of `pair` comes among the overflow contacts.
+    fn overflow_place(
+        pair: &ContactPair,
+        manifold: u32,
+    ) -> (Option<[(u64, u32); 2]>, u32, u32, u32) {
+        let m = &pair.solver_manifolds()[manifold as usize];
+        (pair.rigid().map(|r| r.solve_order), m.subshape1, m.subshape2, manifold)
     }
 
     /// Debug-only: proves the incrementally-maintained force-event pair list
@@ -819,12 +826,26 @@ impl NarrowPhase {
         // membership comparison below sorts both sides, so it would not catch a
         // reordering. (The incremental path appends and swap-removes as edges qualify,
         // so its buckets are in insertion-history order: nothing to check there.)
+        // (renge) The overflow bucket has an order of its own, after either kind of update.
+        for (_, refs) in (self.solver_contact_graph.buckets())
+            .filter(|(color, _)| *color == SOLVER_COLOR_OVERFLOW)
+        {
+            debug_assert!(
+                refs.is_sorted_by_key(|c| Self::overflow_place(
+                    &edges[c.edge as usize].weight,
+                    c.manifold
+                )),
+                "the overflow contacts are not in their pairs' solve order"
+            );
+        }
         if full_rebuild {
             let ordered = |refs: &[ContactRef]| {
                 refs.windows(2)
                     .all(|w| (w[0].edge, w[0].manifold) < (w[1].edge, w[1].manifold))
             };
-            for (color, refs) in self.solver_contact_graph.buckets() {
+            for (color, refs) in (self.solver_contact_graph.buckets())
+                .filter(|(color, _)| *color != SOLVER_COLOR_OVERFLOW)
+            {
                 debug_assert!(
                     ordered(refs),
                     "solver contact graph bucket {color} is not in ascending (edge, manifold) \

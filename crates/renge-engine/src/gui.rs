@@ -456,9 +456,24 @@ pub struct InspectView {
 /// `share_channel`; the plugin host selects 1 while the edit VM runs and
 /// while plugin GUIs are drawn.
 pub fn share() -> std::sync::MutexGuard<'static, GuiShare> {
-    static S: std::sync::OnceLock<[std::sync::Mutex<GuiShare>; 3]> = std::sync::OnceLock::new();
     let ch = SHARE_CHANNEL.with(|c| c.get()) as usize;
-    S.get_or_init(Default::default)[ch.min(2)].lock().unwrap_or_else(|e| e.into_inner())
+    channels()[ch.min(2)].lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(not(test))]
+fn channels() -> &'static [std::sync::Mutex<GuiShare>; 3] {
+    static S: std::sync::OnceLock<[std::sync::Mutex<GuiShare>; 3]> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// This crate's tests run side by side, each on its own thread: each gets its
+/// own channels, or one test's open menu blocks another's clicks.
+#[cfg(test)]
+fn channels() -> &'static [std::sync::Mutex<GuiShare>; 3] {
+    thread_local! {
+        static S: &'static [std::sync::Mutex<GuiShare>; 3] = Box::leak(Default::default());
+    }
+    S.with(|s| *s)
 }
 
 thread_local! {

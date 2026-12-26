@@ -2297,6 +2297,23 @@ mod tests {
     }
 
     fn run_with(source: &str, frames: usize, setup: impl FnOnce(&mut Document)) {
+        run_while(source, setup, |_, frame| frame < frames);
+    }
+
+    /// For a script that waits for a worker thread, which a number of frames
+    /// can outrun: steps until it passes or fails.
+    fn run_until_done(source: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        run_while(source, |_| {}, |rt, _| {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            let done = rt.world_mut().unwrap().output.iter().any(|(level, s)| {
+                *level == renge_core::log::Level::Error || s.contains("anim-pass")
+            });
+            !done && std::time::Instant::now() < deadline
+        });
+    }
+
+    fn run_while(source: &str, setup: impl FnOnce(&mut Document), mut more: impl FnMut(&Runtime, usize) -> bool) {
         let mut d = Document::new_place();
         setup(&mut d);
         let parent = d.find_child(d.dom.root_ref(), "ServerScriptService").unwrap();
@@ -2314,7 +2331,9 @@ mod tests {
             let w = rt.world_mut().unwrap();
             w.d().find_child(w.d().dom.root_ref(), "RunService").unwrap()
         };
-        for _ in 0..frames {
+        let mut frame = 0;
+        while more(&rt, frame) {
+            frame += 1;
             rt.fire(rs, "PreAnimation", vec![mlua::Value::Number(1.0 / 60.0)]);
             rt.step(1.0 / 60.0);
         }
@@ -2573,20 +2592,21 @@ print("anim-pass")
         let mut clip = Vec::new();
         renge_core::doc::binary_to_writer(&mut clip, &dom, &[dom.root_ref()]).unwrap();
         let clip = renge_core::custom_assets::Animation::new("Walk", clip);
-        run_with(&r#"
+        run_until_done(&r#"
 local model = Instance.new("Model", workspace)
 local animator = Instance.new("Animator", Instance.new("AnimationController", model))
 local a = Instance.new("Animation")
 a.AnimationId = "CLIP"
 local t = animator:LoadAnimation(a)
 t:Play()
-task.wait(0.2)
+-- Decoded on a worker: 0 until the clip is in.
+repeat task.wait() until t.Length > 0
 assert(math.abs(t.Length - 0.5) < 0.01, t.Length)
 -- What a client's LoadAnimation checks the address with.
 __rs_validate_anim_id(a.AnimationId, true)
 assert(not pcall(__rs_validate_anim_id, "renge://somewhere/else", true))
 print("anim-pass")
-"#.replace("CLIP", &clip.uri), 50, |_| {});
+"#.replace("CLIP", &clip.uri));
     }
 
     #[test]

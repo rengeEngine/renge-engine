@@ -478,6 +478,8 @@ impl PhysicsPipeline {
                 multibody_joints,
             );
             colliders.set_modified(modified_colliders);
+            // (renge) Nothing later in this step takes the tree back, and queries come next.
+            self.join_deferred_bvh_optimize(broad_phase);
             self.counters.step_completed();
             return;
         }

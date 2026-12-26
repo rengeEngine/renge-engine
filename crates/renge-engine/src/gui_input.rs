@@ -8427,7 +8427,6 @@ mod image_waiter_tests {
 
     #[test]
     fn global_zindex_preserves_dom_order_for_equal_zindex_descendants() {
-        let _guard = HOVER_SHARE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         use rbx_dom_weak::{InstanceBuilder, types::{Enum, UDim, UDim2, Variant}};
         use renge_render::camera::Camera;
         let mut d = Document::new_place();
@@ -8657,11 +8656,8 @@ mod image_waiter_tests {
         assert!(canvas_clamped[0] > canvas_unclamped[0] * 1.8, "clamped={canvas_clamped:?} unclamped={canvas_unclamped:?}");
     }
 
-    static HOVER_SHARE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn clear_hover_fires_mouse_leave_and_input_ended() {
-        let _guard = HOVER_SHARE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut gui = Gui::default();
         let row = Ref::new();
         gui.hovered.insert(row);
@@ -8988,7 +8984,6 @@ mod image_waiter_tests {
 
     #[test]
     fn core_menu_and_core_overlay_block_playergui_hover_clicks_and_scroll() {
-        let _guard = HOVER_SHARE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(640.0, 480.0));
         let game_slider = Ref::new();
         let core_shield = Ref::new();
@@ -9053,7 +9048,6 @@ mod image_waiter_tests {
 
     #[test]
     fn core_menu_enter_activates_selected_core_object_without_selection_visible() {
-        let _guard = HOVER_SHARE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut doc = Document::empty();
         let root = doc.dom.root_ref();
         let gs = doc.insert(root, InstanceBuilder::new("GuiService"));
