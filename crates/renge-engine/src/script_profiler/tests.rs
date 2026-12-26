@@ -123,13 +123,14 @@ fn records_scripts_functions_entries_markers_and_heap() {
     assert_eq!(hot.line, 2);
     // How many samples land depends on how often the sampler thread gets the
     // CPU (a busy 2-core CI runner gave 10 for 79 ms at 4 kHz), so check where
-    // they land, not how many: `hot` holds the most of the script's samples.
+    // they land, not how many: `middle` only calls `hot`, so while it ran the samples
+    // are `hot`'s. (Not against the sort's: that runs later, when the sampler may
+    // get more of the CPU.)
     assert!(hot.self_samples >= 3, "{hot:?}");
-    let busiest = snap.functions.iter().filter(|f| f.script.ends_with("ProfHot")).map(|f| f.self_samples).max().unwrap_or(0);
-    assert_eq!(hot.self_samples, busiest, "{hot:?}");
     assert!(hot.hot_lines.first().is_some_and(|(l, _)| (3..=7).contains(l)), "{hot:?}");
     let middle = snap.functions.iter().find(|f| f.script.ends_with("ProfHot") && &*f.name == "middle").unwrap();
     assert!(middle.total_samples >= hot.self_samples / 2, "{middle:?} vs {hot:?}");
+    assert!(hot.self_samples > middle.total_samples / 2, "{middle:?} vs {hot:?}");
     assert!(middle.total_ms >= middle.self_ms);
 
     // Tree: middle is a parent of hot under the ProfHot root.
