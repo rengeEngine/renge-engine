@@ -411,8 +411,8 @@ mod tests {
         let services = crate::doc::OWN_SERVICES;
         assert!(services.iter().all(|c| api.classes[*c].service && !api.classes[*c].creatable));
         assert_eq!(api.classes.len(), 970 + 2 + services.len());
-        // and PVInstance.DrawInFront (in_front.rs)
-        assert_eq!(api.count(Property, false), 3909 + own + 3 + 1);
+        // and PVInstance.DrawInFront (in_front.rs), Lighting's three (auto_exposure.rs)
+        assert_eq!(api.count(Property, false), 3909 + own + 3 + 1 + 3);
         assert_eq!(api.count(Function, false), 3725);
         assert_eq!(api.count(Event, false), 871);
         let (decl, m) = api.lookup("Part", "Anchored").unwrap();

@@ -156,14 +156,22 @@ impl Renderer {
             .post_encoder
             .take()
             .unwrap_or_else(|| begin_post_encoder(rs));
-        self.encode_post(rs, &mut encoder);
-        crate::render_thread::perform(&rs.queue, vec![encoder], None);
+        let after = self.encode_post(rs, &mut encoder);
+        crate::render_thread::perform(&rs.queue, vec![encoder], after);
         self.record_motion(rs);
     }
 
-    /// The scene to the finished picture.
-    pub(super) fn encode_post(&mut self, rs: &egui_wgpu::RenderState, encoder: &mut wgpu::CommandEncoder) {
-        let Some(target) = self.target.as_ref() else { return };
+    /// Whether the exposure is still adapting: the next frame looks different
+    /// though nothing moves.
+    pub fn adapting(&self) -> bool {
+        self.exposure.as_ref().is_some_and(|e| e.moving())
+    }
+
+    /// The scene to the finished picture. What it gives back has to run once
+    /// `encoder` is submitted.
+    pub(super) fn encode_post(&mut self, rs: &egui_wgpu::RenderState, encoder: &mut wgpu::CommandEncoder) -> Option<Box<dyn FnOnce() + Send>> {
+        let target = self.target.as_ref()?;
+        let after = self.exposure.as_mut().and_then(|e| e.measure(&rs.device, &rs.queue, encoder, &target.hdr_view));
         let probe = self.pixel_probe.is_recording().then_some(&self.pixel_probe);
         let upscaler = self.upscaler.as_mut().filter(|_| !self.motion.away).zip(self.motion.view());
         let (tex, view) = upscaler.as_ref().map_or((&target.display, &target.display_view), |(u, _)| u.input());
@@ -175,6 +183,7 @@ impl Renderer {
         if !self.motion.away {
             self.motion.show(&rs.device, encoder, &target.display_view);
         }
+        after
     }
 
     /// Combines `finish_frame` (PostFx -> display), always-on-top adornments,
@@ -195,7 +204,7 @@ impl Renderer {
             .post_encoder
             .take()
             .unwrap_or_else(|| begin_post_encoder(rs));
-        self.encode_post(rs, &mut encoder);
+        let after = self.encode_post(rs, &mut encoder);
         if !adorn_list.is_empty() {
             let lighting = self.adorn_lighting();
             if let Some(t) = self.target.as_ref() {
@@ -237,7 +246,7 @@ impl Renderer {
                 crate::gpu_timing::mark(&mut encoder, "gpu: highlight");
             }
         }
-        crate::render_thread::perform(&rs.queue, vec![encoder], None);
+        crate::render_thread::perform(&rs.queue, vec![encoder], after);
         self.record_motion(rs);
     }
 

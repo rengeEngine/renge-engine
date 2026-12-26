@@ -319,6 +319,8 @@ pub struct Renderer {
     /// Reflections of the last frame (mirror.rs), None while the setting is
     /// off; the picture of the scene they are made from.
     mirror: Option<crate::mirror::Mirror>,
+    /// Exposure that adapts (exposure.rs), None while Lighting has it off.
+    exposure: Option<crate::exposure::Exposure>,
     mirror_of: Option<wgpu::TextureView>,
     mirror_view: wgpu::TextureView,
     /// Haze and light beams (haze.rs), None while there is none to draw; the

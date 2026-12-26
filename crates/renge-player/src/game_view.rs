@@ -4289,6 +4289,9 @@ impl Game {
         if let Some(start) = draw_start {
             self.quality_cpu_ms = start.elapsed().as_secs_f32() * 1_000.0;
         }
+        if self.renderer.as_ref().is_some_and(|r| r.adapting()) {
+            ctx.request_repaint();
+        }
         renge_engine::gui::share().blur_detail = quality.map(|p| p.detail() as u8);
         match tex {
             Some(id) => {

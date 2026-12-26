@@ -328,7 +328,16 @@ impl Renderer {
         if self.haze.is_some() && !self.motion.away {
             globals.haze[0] = renge_core::mech::HAZE_FAR;
         }
+        if let Some(ask) = frame.postfx.auto_exposure {
+            let gain = self.exposure.get_or_insert_with(|| crate::exposure::Exposure::new(device, ask))
+                .begin(device, ask, self.last_cam_pos, globals.params[1]);
+            globals.params[1] *= gain;
+            self.last_postfx.exposure *= gain;
+        } else {
+            self.exposure = None;
+        }
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
+        self.vf.exposure = frame.globals.params[1];
         self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, mirror: [0.0; 4], haze: [0.0; 4], ..globals });
         self.gui_fog = Self::gui_fog(&globals);
         self.gui_exposure = globals.params[1];

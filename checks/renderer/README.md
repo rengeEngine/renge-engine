@@ -97,6 +97,13 @@ on the floor is, nothing shows through a wall, and there is no noise or trail wh
 turns `DrawInFront` on, `VIEW` 2 steps back into the open. At the wall all of it shows, lit like the room, with no dark
 or bright edge around it; in the open it looks as it does without the mark.
 
+## Exposure
+
+[exposure.luau](exposure.luau) builds a dim hall with a doorway into the sun. `ON` is `Lighting.AutoExposure`, `VIEW` picks
+the camera. In the hall it gets easier to see, but it stays a dim hall; outside hardly anything changes. `VIEW` 5 walks out
+and back: the doorway glares from inside and settles within a second, without flicker or swinging back and forth.
+Every preset ends up as bright as the others.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and

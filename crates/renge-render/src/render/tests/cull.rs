@@ -1714,3 +1714,70 @@ fn sun_shadow_edges_stay_stable_across_cascade_camera_shifts() {
         }
     }
 }
+
+/// Exposure that adapts brightens a dim wall and darkens a glaring one, says
+/// when it is done, and switched off leaves the picture as it was.
+#[test]
+fn the_exposure_adapts_to_what_is_seen() {
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    let cam = crate::camera::Camera { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, fov_deg: 70.0, ..Default::default() };
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 320.0));
+    let irr = [Vec3::splat(0.5); 6];
+    let fl = crate::lighting::globals(&renge_core::doc::Document::new_place(), &cam, rect, 0, false, &irr, &irr);
+    let wall = Ref::new();
+    let see = |r: &mut Renderer, color: f32, light: f32, on: bool| {
+        let d = part(block.clone(), MeshKind::Block, Vec3::new(0.0, 0.0, -6.0), Vec3::new(40.0, 40.0, 0.5));
+        r.set_item(wall, vec![PartDraw { color: [color; 3], cast_shadow: false, ..d }]);
+        let mut globals = fl.globals;
+        for c in [&mut globals.ambient, &mut globals.outdoor] {
+            c[..3].iter_mut().for_each(|v| *v = light);
+        }
+        let frame = Frame {
+            globals,
+            postfx: crate::postfx::PostFxParams {
+                auto_exposure: on.then_some(crate::exposure::Ask { strength: 0.6, speed: 20.0 }),
+                ..Default::default()
+            },
+            quality: None,
+            cull_view_proj: cam.view_proj(rect),
+            fov_y: cam.fov_deg.to_radians(),
+            lights: &[],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(cam.pos, cam.forward(), [1.0, 1.0], fl.sun, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        r.upscaling = Some("off");
+        let scope = rs.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for _ in 0..40 {
+            r.render(&rs, [320, 320], &frame);
+            r.finish_frame(&rs);
+            crate::render_thread::wait();
+            let _ = rs.device.poll(wgpu::PollType::wait_indefinitely());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "{err:?}");
+        let (w, _, px) = r.read_frame(&rs).unwrap();
+        px[(160 * w as usize + 160) * 4 + 1]
+    };
+    let (dim, glaring) = ((0.3, 0.05), (1.0, 6.0));
+    let off = see(&mut r, dim.0, dim.1, false);
+    assert!(r.exposure.is_none() && !r.adapting(), "off, there is none of it");
+    let on = see(&mut r, dim.0, dim.1, true);
+    assert!(on > off + 10, "dim: {off} to {on}");
+    assert!(!r.adapting(), "nothing changes any more");
+    let gain = r.exposure.as_ref().unwrap().eye.gain();
+    assert!((r.gui_exposure / fl.globals.params[1] - gain).abs() < 1e-3 && r.vf.exposure == fl.globals.params[1]);
+    assert_eq!(see(&mut r, dim.0, dim.1, false), off, "switched off again");
+    let bright = see(&mut r, glaring.0, glaring.1, false);
+    let less = see(&mut r, glaring.0, glaring.1, true);
+    assert!(less < bright, "glaring: {bright} to {less}");
+}

@@ -26,6 +26,7 @@ pub mod pixel_probe;
 pub mod pipeline_cache;
 pub mod world_gui;
 pub mod sun_shadow;
+pub mod exposure;
 pub mod haze;
 pub mod highlight;
 pub mod forcefield;

@@ -290,6 +290,7 @@ pub(super) struct ExtraViewportTarget {
     pub(super) postfx_targets: Option<crate::postfx::PostFxTargets>,
     pub(super) scene: Option<ExtraViewportScene>,
     pub(super) vf: vf::ViewportFrameSlot,
+    pub(super) exposure: Option<crate::exposure::Exposure>,
 }
 
 /// Per-window 3D scene draw state for detached Client windows in multi-window
@@ -577,6 +578,7 @@ impl Renderer {
         std::mem::swap(&mut self.water_clock, &mut entry.water_clock);
         std::mem::swap(&mut self.target, &mut entry.target);
         std::mem::swap(&mut self.texture_id, &mut entry.texture_id);
+        std::mem::swap(&mut self.exposure, &mut entry.exposure);
         self.postfx.swap_targets(&mut entry.postfx_targets);
     }
 
@@ -591,6 +593,7 @@ impl Renderer {
         std::mem::swap(&mut self.water_clock, &mut entry.water_clock);
         std::mem::swap(&mut self.target, &mut entry.target);
         std::mem::swap(&mut self.texture_id, &mut entry.texture_id);
+        std::mem::swap(&mut self.exposure, &mut entry.exposure);
         self.postfx.swap_targets(&mut entry.postfx_targets);
         self.vf.swap_slot(&mut entry.vf);
         std::mem::swap(&mut self.static_buf, &mut scene.static_buf);
@@ -615,6 +618,7 @@ impl Renderer {
             std::mem::swap(&mut self.water_clock, &mut entry.water_clock);
             std::mem::swap(&mut self.target, &mut entry.target);
             std::mem::swap(&mut self.texture_id, &mut entry.texture_id);
+            std::mem::swap(&mut self.exposure, &mut entry.exposure);
             self.postfx.swap_targets(&mut entry.postfx_targets);
             self.vf.swap_slot(&mut entry.vf);
             if let Some(scene) = entry.scene.as_mut() {

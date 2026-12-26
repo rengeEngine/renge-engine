@@ -290,7 +290,7 @@ mod tests {
             ("Appearance", &["Ambient", "Brightness", "ColorShift_Bottom", "ColorShift_Top", "EnvironmentDiffuseScale", "EnvironmentSpecularScale", "GlobalShadows", "LightAttenuationMode", "LightingStyle", "OutdoorAmbient", "PrioritizeLightingQuality", "ShadowSoftness"]),
             ("Data", &["Archivable", "ClassName", "ClockTime", "GeographicLatitude", "Name", "Parent", "TimeOfDay", "UniqueId"]),
             ("Ambient Occlusion", &["AmbientOcclusionIntensity"]),
-            ("Exposure", &["ExposureCompensation"]),
+            ("Exposure", &["AutoExposure", "AutoExposureSpeed", "AutoExposureStrength", "ExposureCompensation"]),
             ("Fog", &["FogColor", "FogEnd", "FogStart"]),
         ]));
     }

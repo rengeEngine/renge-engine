@@ -97,6 +97,8 @@ KNOWN_DEFAULTS = {
     ("ForceField", "Visible"): "true",
     ("VoiceChatService", "VoiceRange"): "80",
     ("Shader", "Enabled"): "true",
+    ("Lighting", "AutoExposureSpeed"): "1",
+    ("Lighting", "AutoExposureStrength"): "0.6",
     ("Haze", "Clumps"): "0.6",
     ("Haze", "Drift"): "1.5",
     ("Haze", "Color"): "Color3.new(1, 1, 1)",

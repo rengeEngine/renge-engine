@@ -31,6 +31,8 @@ pub enum TonemapMode {
 #[derive(Clone, Copy, Debug)]
 pub struct PostFxParams {
     pub exposure: f32,
+    /// Exposure that adapts (exposure.rs), None where Lighting has it off.
+    pub auto_exposure: Option<crate::exposure::Ask>,
     pub tonemap_mode: TonemapMode,
     pub raw_debug: bool,
     pub terrain_capture_id: bool,
@@ -100,6 +102,7 @@ impl Default for PostFxParams {
     fn default() -> Self {
         Self {
             exposure: 1.0,
+            auto_exposure: None,
             tonemap_mode: TonemapMode::Default,
             raw_debug: false,
             terrain_capture_id: false,

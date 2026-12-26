@@ -301,6 +301,7 @@ settings), `Listed` is what it will draw. After the picture come `render/post.rs
 (bloom, the final picture), `motion.rs`, `upscale.rs` and `bounce.rs`. `mirror.rs` keeps
 each finished scene for the next frame's reflections and contact shadows. `haze.rs` fills the haze's cells before the
 scene is drawn; everything drawn reads them through `hazed` in `air.wgsl`.
+`exposure.rs` measures each finished scene and picks the exposure the next is drawn at.
 
 | Elsewhere in `render/` | |
 |---|---|

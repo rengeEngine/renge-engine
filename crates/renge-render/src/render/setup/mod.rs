@@ -454,6 +454,7 @@ impl Renderer {
             bounce: None,
             bounce_view,
             mirror: None,
+            exposure: None,
             mirror_of: None,
             mirror_view,
             haze: None,

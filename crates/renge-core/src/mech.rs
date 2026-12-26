@@ -345,6 +345,8 @@ pub fn setter_clamp(class: &str, prop: &str, v: f32) -> Option<f32> {
             v.clamp(0.0, ENV_SCALE_MAX)
         }
         ("Lighting", "ShadowSoftness") => v.clamp(0.0, SHADOW_SOFTNESS_MAX),
+        ("Lighting", "AutoExposureStrength") => v.clamp(0.0, 1.0),
+        ("Lighting", "AutoExposureSpeed") => v.clamp(0.0, EXPOSURE_SPEED_MAX),
         ("Haze", "Density") => v.clamp(0.0, 1.0),
         ("Haze", "LightBeams") => v.clamp(0.0, HAZE_BEAMS_MAX),
         ("Haze", "Fade") => v.max(0.0),
@@ -1247,6 +1249,16 @@ pub const CONTACT_LEAD: f32 = 0.35; // a light's shadow shows whole where it is 
 // Parts drawn in front of everything (in_front.rs), such as first-person arms.
 pub const FRONT_DEPTH: f32 = 0.9; // the depths from here to 1 are theirs: all else that near is within 1.1 times the near plane
 pub const FRONT_LIT: f32 = 0.3; // they are lit as if this share as far from the camera: in the room, also where they reach into a wall
+// Exposure that adapts (renge-render exposure.rs).
+pub const EXPOSURE_STRENGTH: f32 = 0.6; // Lighting.AutoExposureStrength: the share of the way to EXPOSURE_KEY the picture goes; at 1 a cave would be as bright as a beach
+pub const EXPOSURE_KEY: f32 = 0.35; // the brightness of a scene that is left as it is: an ordinary place in daylight
+pub const EXPOSURE_RANGE: [f32; 2] = [-2.0, 2.0]; // stops (doublings) it goes down and up at most
+pub const EXPOSURE_TIMES: [f32; 2] = [0.35, 1.1]; // seconds for two thirds of the way: to a brighter place, to a darker one, which eyes take longer for
+pub const EXPOSURE_SPEED_MAX: f32 = 20.0; // Lighting.AutoExposureSpeed at most
+pub const EXPOSURE_SPAN: [f32; 2] = [-12.0, 4.0]; // the brightnesses measured, in stops: darker and brighter ones count as these
+pub const EXPOSURE_COUNTED: [f32; 2] = [0.3, 0.95]; // from the darkest pixel to the brightest, those that count: neither black corners nor the sun and lamps
+pub const EXPOSURE_EDGE: f32 = 0.35; // how much a pixel in a corner of the picture counts, against 1 in the middle
+pub const EXPOSURE_CUT: f32 = 60.0; // studs in one frame after which the picture is another one: the exposure is there at once
 // Haze and light beams (renge-render haze.rs).
 pub const HAZE_CELLS: [[u32; 3]; 4] = [[96, 54, 48], [160, 90, 64], [200, 112, 96], [256, 144, 128]]; // across, down and away from the camera: Low, Medium, High, Ultra
 pub const HAZE_FAR: f32 = 300.0; // studs from the camera; what is further off counts as here

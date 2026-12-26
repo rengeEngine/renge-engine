@@ -105,6 +105,8 @@ const RANGES: &[(&str, &str, f64, f64, f64, bool)] = &[
     ("ImageButton", "ImageTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
     ("ImageLabel", "ImageTransparency", 0.0, 1.0, DEFAULT_TICKS, false),
     ("Light", "Brightness", 0.0, 40.0, 400.0, true),
+    ("Lighting", "AutoExposureSpeed", 0.0, 5.0, 100.0, false),
+    ("Lighting", "AutoExposureStrength", 0.0, 1.0, 100.0, false),
     ("Lighting", "Brightness", 0.0, 10.0, 100.0, false),
     ("Lighting", "ClockTime", 0.0, 24.0, 96.0, false),
     ("Haze", "Clumps", 0.0, 1.0, 100.0, false),

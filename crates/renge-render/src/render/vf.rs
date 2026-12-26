@@ -58,6 +58,9 @@ pub struct Layers {
     blit: Option<Blit>,
     /// The world's globals from the last frame (material params, exposure).
     pub(super) base: Option<Globals>,
+    /// The exposure the place sets: a ViewportFrame doesn't adapt to the world
+    /// behind it (exposure.rs).
+    pub(super) exposure: f32,
     /// Bumped whenever Renderer::rebind_globals replaces any globals binding.
     pub(super) globals_gen: u64,
     /// Frames drawn in the last call (bench / checks).
@@ -577,6 +580,7 @@ impl Renderer {
         // fog, sky light or shadows.
         g.lamp1[3] = 2.0;
         g.params[0] = 0.0;
+        g.params[1] = self.vf.exposure;
         g.fog[2] = 0.0;
         g.bloom[2] = 0.0;
         g.env_spec[3] = 0.0;

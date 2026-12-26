@@ -9,7 +9,7 @@ use rbx_dom_weak::types::{Ref, Variant};
 
 use crate::camera::Camera;
 use renge_core::doc::{self, Document};
-use renge_core::mech;
+use renge_core::{auto_exposure, mech};
 use crate::render::{mat_cols, Globals, LightRaw};
 use crate::scene::{enum_u32, f32_of, vec3_of, xform_of};
 
@@ -803,6 +803,13 @@ pub fn globals(
     let (sr_intensity, sr_spread) = fx.sun_rays.unwrap_or((0.0, 1.0));
     let postfx = crate::postfx::PostFxParams {
         exposure: 2f32.powf(exposure),
+        auto_exposure: (matches!(get(auto_exposure::ON), Some(Variant::Bool(true))) && !raw_debug).then(|| {
+            let number = |name, or| f32_of(get(name)).filter(|v| v.is_finite()).unwrap_or(or);
+            crate::exposure::Ask {
+                strength: number(auto_exposure::STRENGTH, mech::EXPOSURE_STRENGTH).clamp(0.0, 1.0),
+                speed: number(auto_exposure::SPEED, 1.0).clamp(0.0, mech::EXPOSURE_SPEED_MAX),
+            }
+        }),
         tonemap_mode,
         raw_debug,
         terrain_capture_id: false,
@@ -1741,6 +1748,23 @@ mod tests {
         assert!((t.x - 0.5).abs() < 1e-2 && (t.y - 0.5).abs() < 1e-2 && (t.z - 0.25).abs() < 1e-2);
         // ColorGradingEffect under Camera is ignored
         assert!(!fx.retro);
+    }
+
+    #[test]
+    fn auto_exposure_is_asked_for_only_where_it_is_on() {
+        let mut d = Document::new_place();
+        let l = d.find_child(d.dom.root_ref(), "Lighting").unwrap();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let ask = |d: &Document| globals(d, &Camera::default(), rect, 0, false, &[Vec3::ONE; 6], &[Vec3::ONE; 6]).postfx.auto_exposure;
+        let mut set = |d: &mut Document, name: &str, v: Variant| {
+            d.dom.get_by_ref_mut(l).unwrap().properties.insert(name.into(), v);
+        };
+        assert_eq!(ask(&d), None);
+        set(&mut d, auto_exposure::ON, Variant::Bool(true));
+        assert_eq!(ask(&d), Some(crate::exposure::Ask { strength: mech::EXPOSURE_STRENGTH, speed: 1.0 }));
+        set(&mut d, auto_exposure::STRENGTH, Variant::Float32(7.0));
+        set(&mut d, auto_exposure::SPEED, Variant::Float32(f32::NAN));
+        assert_eq!(ask(&d), Some(crate::exposure::Ask { strength: 1.0, speed: 1.0 }));
     }
 
     #[test]
