@@ -99,7 +99,8 @@ There is no exact count of the changes, because rustudio's own history isn't in 
 ## Build it
 
 You need [Rust](https://rustup.rs). On a Mac, also the Xcode command line tools; on Linux, the
-packages `pkg-config`, `libasound2-dev` and `libudev-dev` (Debian and Ubuntu names).
+packages `pkg-config`, `libasound2-dev` and `libudev-dev` (Debian and Ubuntu names). On Windows, also
+Visual Studio's C++ build tools; then double-click `build.bat`.
 
 ```sh
 git clone https://github.com/rengeEngine/renge-engine.git
@@ -112,7 +113,8 @@ cargo build --release
 |---|---|
 | test everything | `cargo test --workspace` |
 | make the Mac app | `tools/macos/bundle.sh` |
-| make the portable Windows version | `tools/windows/portable.sh` |
+| build on Windows, with the DLLs beside it | `build.bat` |
+| make the portable Windows version on a Mac or Linux | `tools/windows/portable.sh` |
 
 **Where it stands:** the engine is made and measured on a Mac. The newest renderer hasn't been tried on Windows, on Linux or on an
 NVIDIA card yet. What games may still miss is in [ENGINE-GAPS.md](docs/ENGINE-GAPS.md).
