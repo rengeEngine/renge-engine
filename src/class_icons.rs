@@ -134,6 +134,7 @@ const TABLE: &[(&str, &str, Color32)] = &[
     ("Texture", "texture", Color32::from_rgb(120, 200, 255)),
     ("SurfaceAppearance", "brush", Color32::from_rgb(120, 200, 255)),
     ("Shader", "color-filter", Color32::from_rgb(190, 130, 255)),
+    ("Haze", "cloud-fog", Color32::from_rgb(190, 205, 235)),
     ("MaterialVariant", "palette", Color32::from_rgb(230, 150, 90)),
     ("TerrainDetail", "trees", Color32::from_rgb(110, 190, 110)),
     // Lights

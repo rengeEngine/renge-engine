@@ -125,6 +125,7 @@ struct Globals {
     bounce_eye: vec4<f32>,     // a place in the open in the camera's room (bounce.rs eye)
     mirror_vp: mat4x4<f32>,    // reflections (mirror.rs): from the camera to clip space in the last frame
     mirror: vec4<f32>,         // x reflections on, y the kept picture's pixels a stud a stud away, z its last mip, w contact shadows on
+    haze: vec4<f32>,           // x how far haze (haze.rs) is drawn, 0 none; yz a reflected ray's steps at most, and pixels between them
 };
 
 struct Light {

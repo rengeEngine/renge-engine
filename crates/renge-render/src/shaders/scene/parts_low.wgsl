@@ -63,6 +63,7 @@ fn part_shade_low(in: PartOut, base: vec3<f32>, alpha: f32, kind: f32, metal: f3
         visibility = 1.0 - f;
         c = apply_fog(c, fog_rgb_at(in_world), f);
     }
+    c = hazed(c, in_world);
     if (see_through_neon) {
         // neon shader transparent variant (#460): _1033 = vis * alpha.
         let a = visibility * alpha;
@@ -199,6 +200,7 @@ fn shade_opaque_low(in: PartOut, use_shadow_map: bool) -> vec4<f32> {
         pp_fog = fog_amount(length(in_world - g.cam_pos.xyz));
         color = apply_fog(color, fog_rgb_at(in_world), pp_fog);
     }
+    color = hazed(color, in_world);
 //#if PIXEL_PROBE
     let pp_flags = 2u | select(0u, 32u, kind > 0.5 && kind < 1.5) | select(0u, 64u, mode != 0u) | select(0u, 128u, pp_fog > 0.001) | select(0u, 256u, use_shadow_map);
     pixel_probe_push(in.clip, 2.0, pp_flags, 1.0, base, 0.5, n, 0.04, g.low_ambient.rgb, lobe.x, g.low_outdoor.rgb * lobe.x, lobe.y, vec3<f32>(0.0), 1.0, vec3<f32>(0.0), pp_fog, ll.light, ll.highlight, vec3<f32>(0.0), vec3<f32>(0.0), color);
@@ -250,6 +252,7 @@ fn shade_decal_low(in: PartOut, use_shadow_map: bool) -> vec4<f32> {
         pp_fog = fog_amount(length(pd.world - g.cam_pos.xyz));
         color = apply_fog(color, fog_rgb_at(pd.world), pp_fog);
     }
+    color = hazed(color, pd.world);
 //#if PIXEL_PROBE
     let pp_flags = 2u | 64u | select(0u, 128u, pp_fog > 0.001) | select(0u, 256u, use_shadow_map) | select(0u, 512u, alpha < 0.999);
     pixel_probe_push(in.clip, 3.0, pp_flags, alpha, base, 0.5, n, 0.04, g.low_ambient.rgb, lobe.x, g.low_outdoor.rgb * lobe.x, lobe.y, vec3<f32>(0.0), 1.0, vec3<f32>(0.0), pp_fog, ll.light, ll.highlight, vec3<f32>(0.0), vec3<f32>(0.0), color);

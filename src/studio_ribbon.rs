@@ -1656,6 +1656,7 @@ impl Editor {
                     let fx = ["ParticleEmitter", "Beam", "Trail", "Fire", "Smoke", "Sparkles", "Highlight"];
                     self.class_menu_button(ui, "sparkles", "Effect", "effect", &fx, a);
                     self.shader_button(ui);
+                    self.haze_button(ui);
                     divider(ui);
                     self.attachment_button(ui, a);
                     self.constraint_button(ui, a);

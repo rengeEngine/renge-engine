@@ -321,6 +321,12 @@ pub struct Renderer {
     mirror: Option<crate::mirror::Mirror>,
     mirror_of: Option<wgpu::TextureView>,
     mirror_view: wgpu::TextureView,
+    /// Haze and light beams (haze.rs), None while there is none to draw; the
+    /// globals its cells are filled with, and where the place has haze.
+    haze: Option<crate::haze::Haze>,
+    haze_bg: Option<wgpu::BindGroup>,
+    haze_view: wgpu::TextureView,
+    haze_areas: Vec<crate::haze::Area>,
     /// Studio's legacy surface atlas (studs.dds); grey (no change) until loaded.
     studs_view: wgpu::TextureView,
     studs_sampler: wgpu::Sampler,

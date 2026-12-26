@@ -32,6 +32,8 @@ impl Layouts {
             count: None,
         };
         let storage_lights = caps.limits.max_storage_buffers_per_shader_stage >= 1;
+        // (haze's compute shader reads the lamps and their shadows here)
+        let stages = if !reduced && !tight && caps.haze() { wgpu::ShaderStages::COMPUTE } else { wgpu::ShaderStages::NONE };
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &reduce_bindings(reduced, tight, vec![
@@ -185,6 +187,11 @@ impl Layouts {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     view_dimension: wgpu::TextureViewDimension::D2, multisampled: false,
                 }),
+                // Haze (haze.rs).
+                frag(26, wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3, multisampled: false,
+                }),
                 // Studio's per-material constants and detiling noise (MaterialArrays).
                 frag(
                     18,
@@ -203,7 +210,7 @@ impl Layouts {
                         min_binding_size: None,
                     },
                 ),
-            ], |e| e.binding),
+            ].into_iter().map(|e: wgpu::BindGroupLayoutEntry| wgpu::BindGroupLayoutEntry { visibility: e.visibility | stages, ..e }).collect(), |e| e.binding),
         });
         let shadow_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("shadow globals"),

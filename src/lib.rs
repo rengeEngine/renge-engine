@@ -111,6 +111,7 @@ pub mod properties;
 pub mod publish_toast;
 pub mod save_to_classic;
 pub mod script_editor;
+pub mod haze_ui;
 pub mod shader_ui;
 pub mod shortcuts;
 pub mod selftest;

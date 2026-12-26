@@ -345,6 +345,10 @@ pub fn setter_clamp(class: &str, prop: &str, v: f32) -> Option<f32> {
             v.clamp(0.0, ENV_SCALE_MAX)
         }
         ("Lighting", "ShadowSoftness") => v.clamp(0.0, SHADOW_SOFTNESS_MAX),
+        ("Haze", "Density") => v.clamp(0.0, 1.0),
+        ("Haze", "LightBeams") => v.clamp(0.0, HAZE_BEAMS_MAX),
+        ("Haze", "Fade") => v.max(0.0),
+        ("Haze", "Clumps") => v.clamp(0.0, 1.0),
         // DepthOfFieldEffect setter clamps.
         ("DepthOfFieldEffect", "FarIntensity" | "NearIntensity") => v.clamp(0.0, 1.0),
         ("DepthOfFieldEffect", "FocusDistance") => v.clamp(0.0, 500.0),
@@ -587,8 +591,9 @@ pub const UPSCALE_GONE_NEARER: f32 = 0.004;
 pub const UPSCALE_GONE_PX: f32 = 1.0;
 /// Pictures with a shorter side than this are drawn in full.
 pub const UPSCALE_LEAST_PX: u32 = 160;
-/// How much the finished picture is sharpened, 0 to 1.
-pub const UPSCALE_SHARPNESS: f32 = 0.8;
+/// How much the finished picture is sharpened, 0 to 1: drawn smaller, and with
+/// every pixel drawn, where more only makes textures grainy.
+pub const UPSCALE_SHARPNESS: [f32; 2] = [0.8, 0.2];
 /// How strongly a change glass or an effect makes to the picture has the frames
 /// before forgotten there.
 pub const UPSCALE_SEE_THROUGH: f32 = 4.0;
@@ -1239,12 +1244,32 @@ pub const CONTACT_STEP_PX: f32 = 1.5; // and this many of the kept picture's pix
 pub const CONTACT_THICK: [f32; 2] = [0.3, 0.02]; // how thick what is on the screen is taken to be: studs, and more per stud away
 pub const CONTACT_PIXELS: [f32; 2] = [3.0, 8.0]; // the kept picture's pixels the way covers: none below the first, all from the second
 pub const CONTACT_LEAD: f32 = 0.35; // a light's shadow shows whole where it is this share stronger than the next; equal lights have none, or it would jump from one to the other
+// Haze and light beams (renge-render haze.rs).
+pub const HAZE_CELLS: [[u32; 3]; 4] = [[96, 54, 48], [160, 90, 64], [200, 112, 96], [256, 144, 128]]; // across, down and away from the camera: Low, Medium, High, Ultra
+pub const HAZE_FAR: f32 = 300.0; // studs from the camera; what is further off counts as here
+pub const HAZE_AREAS: usize = 32; // the nearest are drawn
+pub const HAZE_DENSITY: f32 = 0.3; // a new Haze's Density
+pub const HAZE_LEVELS: [(&str, f32); 3] = [("Light", 0.15), ("Medium", 0.3), ("Heavy", 0.6)]; // Densities the editor has buttons for
+pub const HAZE_DENSEST: f32 = 0.3; // the share of light a stud takes at Density 1; at others times Density²
+pub const HAZE_FADE: f32 = 2.0; // a new Haze's Fade: studs over which it thins out at its edges
+pub const HAZE_CLUMPS: f32 = 0.6; // a new Haze's Clumps: how uneven it is
+pub const HAZE_DRIFT: f32 = 1.5; // a new Haze's Drift, studs a second
+pub const HAZE_CLUMP_SIZE: f32 = 6.0; // studs from one thick place to the next
+pub const HAZE_DIM: f32 = 0.6; // how much of what haze takes from light on its way is gone; the rest arrives by detours
+pub const HAZE_DIM_REACH: f32 = 30.0; // studs of haze that dim a lamp at most
+pub const HAZE_BEAMS_MAX: f32 = 10.0; // LightBeams at most
+pub const HAZE_LIT: f32 = 0.6; // the share of a lamp's light the air sends on toward the camera
+pub const HAZE_AROUND: f32 = 0.9; // and of the light from all around
+pub const HAZE_FORWARD: f32 = 0.35; // how much of a lamp's light goes on the way it went: 0 none more than elsewhere, 1 all
+pub const HAZE_AREA_SIZE: [f32; 3] = [24.0, 12.0, 24.0]; // a new area in the editor
+pub const HAZE_PICK_PX: f32 = 6.0; // how near its outline a click picks one
+pub const HAZE_KEEP: f32 = 0.9; // the last frame's share of a cell
+pub const HAZE_JUMP: f32 = 30.0; // studs in one frame after which the last says nothing
 // Reflections of what is on the screen (renge-render mirror.rs).
 pub const MIRROR_MIPS: u32 = 6; // smaller copies of the last frame, for rough surfaces
 pub const MIRROR_FAR: f32 = 60_000.0; // studs: the sky's distance in it (16-bit floats end at 65504)
 pub const MIRROR_REACH: f32 = 160.0; // studs a reflected ray is followed
-pub const MIRROR_STEPS: f32 = 16.0; // steps at most along it
-pub const MIRROR_STEP_PX: f32 = 5.0; // and this many of the kept picture's pixels at least between them
+pub const MIRROR_STEPS: [[f32; 2]; 3] = [[16.0, 5.0], [40.0, 3.0], [96.0, 1.5]]; // steps at most along it, and the kept picture's pixels at least between them: Normal, High, Ultra
 pub const MIRROR_THICK: [f32; 2] = [0.8, 0.02]; // how thick what is on the screen is taken to be: studs, and more per stud away
 pub const MIRROR_ROUGH: [f32; 2] = [0.3, 0.5]; // roughness from which reflections of the screen fade, and where they are gone
 pub const MIRROR_BACK: [f32; 2] = [0.1, 0.5]; // cosine between the reflected ray and the way to the camera: from here they fade, and where they are gone
@@ -1271,6 +1296,7 @@ pub const EVSM_BLEED_CUT: f32 = 0.2; // light-bleed reduction: clamp((p − 0.2)
 pub const LSHADOW_TAN_HALF_FOV: f32 = 1.053_774; // each cube face's projection scale 0.94896 = 1/tan(46.5°): 93° faces
 pub const LSHADOW_NEAR: f32 = 0.1; // face near plane (far = Range)
 pub const LSHADOW_ATLAS: u32 = 2048; // renge's atlas side (Studio packs faces at 3/32 × 1/20 of its atlas; its size isn't read yet)
+pub const LSHADOW_SCALE: [u32; 3] = [2, 3, 4]; // the atlas and its faces are this many times bigger: Shadow quality High (and below), Very high, Ultra
 pub const LSHADOW_FACE: u32 = 64; // pixels per small face; a light whose Studio chart is 256 px or more gets faces twice this (lshadow.rs big_faces). Studio's charts are 128-384 px; half of that here (estimate: a 2048 atlas holds a lobby's ~80 shadowed lights at 64 px; at 128 px only 42 fit)
 pub const LSHADOW_MAX_LIGHTS: usize = 128; // shadowed lights at once: Studio's 128 slots; a 2048 atlas has 10 × 16 = 160 blocks of six 64 px faces
 pub const LSHADOW_UPDATES_MIN: usize = 2; // lights whose shadow faces are brought up to date per frame at quality level 1: Studio's FInt RenderLocalLightUpdatesMin (lshadow.rs)

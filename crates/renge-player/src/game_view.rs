@@ -4656,6 +4656,8 @@ impl LightingState {
 #[derive(Default)]
 pub struct LightingState {
     pub lights: renge_render::lighting::LightCache,
+    /// Where the place has haze (haze.rs).
+    pub haze: renge_render::haze::Areas,
     /// Skybox face ids in use ("" = none yet) and whether one failed to load.
     sky_key: String,
     sky_failed: bool,
@@ -5867,6 +5869,10 @@ impl Game {
         drop(lt_gather);
         if sync_grids {
             self.lighting.drawn_lights = lights.len();
+            let haze = self.lighting.haze.gather(&mut self.doc, self.cam.pos);
+            if let Some(r) = self.renderer.as_mut() {
+                r.set_haze(haze);
+            }
         }
         let skybox = self.renderer.as_ref().is_some_and(|r| r.sky_size > 0);
         let mut fl = renge_render::lighting::globals(

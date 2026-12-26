@@ -148,11 +148,13 @@ pub enum Reader {
     PlayNetwork = 32,
     /// Loose Workspace Tools and team SpawnLocations for physics touch interest (play.rs).
     TouchInterest = 33,
+    /// Haze objects (crates/renge-render/src/haze.rs).
+    Haze = 34,
 }
 
-const JOURNAL_READERS: usize = Reader::TouchInterest as usize + 1;
+const JOURNAL_READERS: usize = Reader::Haze as usize + 1;
 
-const FILTERED_READERS: usize = 11;
+const FILTERED_READERS: usize = 12;
 
 /// Readers that keep only the marks they use in lists of their own
 /// (`Journal::filtered`): their slot there.
@@ -169,6 +171,7 @@ fn filtered_slot(reader: Reader) -> Option<usize> {
         Reader::ClientSim => Some(8),
         Reader::PlayersChat => Some(9),
         Reader::TouchInterest => Some(10),
+        Reader::Haze => Some(11),
         _ => None,
     }
 }
@@ -688,6 +691,9 @@ pub fn db() -> &'static rbx_reflection::ReflectionDatabase<'static> {
         // The engine's own class for game shaders (shader_class.rs).
         let shader = crate::shader_class::descriptor();
         db.classes.entry(shader.name).or_insert(shader);
+        // Haze and light beams (haze_class.rs).
+        let haze = crate::haze_class::descriptor();
+        db.classes.entry(haze.name).or_insert(haze);
         for name in OWN_SERVICES {
             let mut service = ClassDescriptor::new(name);
             service.superclass = Some("Instance");

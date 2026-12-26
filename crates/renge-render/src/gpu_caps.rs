@@ -86,7 +86,7 @@ fn tile_based(name: &str) -> bool {
 }
 
 /// Sampled textures per stage the full binding set needs (the part pass's
-/// globals, texture and glass groups: 13 + 3 + 2, rounded to wgpu's tier).
+/// globals, texture and glass groups: 16 + 5 + 2, rounded to wgpu's tier).
 pub const FULL_SAMPLED_TEXTURES: u32 = 24;
 
 /// Discrete GPUs at or below this dedicated VRAM (e.g. 2 GiB MX150 / GT 1030 /
@@ -295,6 +295,14 @@ impl GpuCaps {
             && self.limits.max_storage_textures_per_shader_stage >= 1
             && self.limits.max_texture_dimension_3d >= crate::bounce::SLICES as u32
             && self.limits.max_storage_buffer_binding_size >= 40 << 20
+    }
+
+    /// Haze (haze.rs): a compute shader that reads what a surface's does.
+    pub fn haze(&self) -> bool {
+        self.compute()
+            && self.backend != wgpu::Backend::Gl
+            && self.limits.max_storage_textures_per_shader_stage >= 1
+            && self.limits.max_texture_dimension_3d >= 256
     }
 
     /// True for discrete GPUs with tight dedicated VRAM (<= 3 GiB).

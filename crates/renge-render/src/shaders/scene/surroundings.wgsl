@@ -230,7 +230,7 @@ fn mirrored(rel: vec3<f32>, n: vec3<f32>, r: vec3<f32>, rough: f32, share: f32) 
     let size = vec2<f32>(textureDimensions(mirror_tex));
     let last = vec2<i32>(size) - vec2<i32>(1);
     let near = vec2<f32>(1.0 / start.w, 1.0 / stop.w);
-    let steps = clamp(ceil(length(line * end * size) / MIRROR_STEP_PX), 1.0, MIRROR_STEPS);
+    let steps = clamp(ceil(length(line * end * size) / max(g.haze.z, 1.0)), 1.0, max(g.haze.y, 1.0));
     var before = 0.0;
     var in_front = true;
     for (var i = 1.0; i <= steps; i += 1.0) {

@@ -52,8 +52,8 @@ and compares it with the next.
 A build that shows a still picture well can still smear a moving one, so
 compare frames right after each other: views 5 and 6 with
 `RENGE_MOTION=frames:FOLDER,640,6` (view 6: `330`), once with
-`RENGE_PERF_UPSCALING=off` and once for each of `quality`, `balanced` and
-`performance`. Look at full size at the runners' outlines, the floor where they
+`RENGE_PERF_UPSCALING=off` and once for each of `native`, `quality`,
+`balanced` and `performance`. Look at full size at the runners' outlines, the floor where they
 just were, the edges of the glass pane, the ball's shadow and thin bars.
 
 ## Lamps
@@ -83,6 +83,13 @@ shadow that starts right at them. Nothing may darken where nothing is near. Comp
 `RENGE_PERF_CONTACT_SHADOWS=off`, at full screen, and with the camera moving.
 
 They come from the strongest light at each place, and only from what is on the screen.
+
+## Haze
+
+[haze.luau](haze.luau) builds two rooms with haze in them, one with a spot light behind bars and one with windows to
+the sun, and a ball of haze with a lamp in it. `VIEW` picks the camera. The beams start at the gaps and end where the light
+on the floor is, nothing shows through a wall, and there is no noise or trail when the camera moves. Compare with
+`RENGE_PERF_HAZE=off`.
 
 ## Bounced light
 

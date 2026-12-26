@@ -133,6 +133,9 @@ impl Renderer {
         self.encode_sun(&shown, &mut listed, &sun, &mut stats, &mut encoder);
         let scope = renge_core::bench::scope("r_scene_encode");
         self.encode_lamps(&shown, &listed, lights, &mut encoder);
+        if let (Some(h), Some(bg), false) = (self.haze.as_mut(), self.haze_bg.as_ref(), self.motion.away) {
+            h.encode(shown.queue, &mut encoder, bg, &self.haze_areas, self.last_view_proj, self.last_cam_pos);
+        }
         self.encode_scene(&shown, &mut listed, &mut stats, &mut encoder, scope);
         self.hand_over(&shown, listed, stats, encoder, began);
         self.texture_id
@@ -193,6 +196,19 @@ impl Renderer {
             reflections: on("reflections", |q| q.reflections()),
             contact: on("contact_shadows", |q| q.contact_shadows()),
         });
+        let haze = frame.quality.map_or_else(|| renge_core::renge_settings::performance_value("haze"), |q| q.haze());
+        // (an orthographic camera sees no distances)
+        let deep = frame.globals.view_proj.iter().take(3).any(|c| c[3] != 0.0);
+        self.haze_cells(&rs.device, crate::haze::cells(haze).filter(|_| deep && !frame.wireframe));
+        if !self.motion.away {
+            let fine = match renge_core::renge_settings::performance_value("shadows") {
+                _ if frame.quality.is_some() => 0,
+                "ultra" => 2,
+                "fine" => 1,
+                _ => 0,
+            };
+            self.lshadow.set_scale(&self.caps, renge_core::mech::LSHADOW_SCALE[fine]);
+        }
         self.shift = [0.0; 2];
         if let Some(ask) = upscale {
             let upscaler = self.upscaler.get_or_insert_with(|| crate::upscale::Upscaler::new(&rs.device, ask, size, out));
@@ -301,9 +317,19 @@ impl Renderer {
         globals.bounce_eye = self.bounce.as_ref().map_or(cam, |b| b.eye(cam)).extend(0.0).to_array();
         if let Some(m) = self.mirror.as_ref().filter(|_| !self.motion.away) {
             (globals.mirror_vp, globals.mirror) = m.globals(self.last_cam_pos, upscale.is_some());
+            let fine = match renge_core::renge_settings::performance_value("reflections") {
+                _ if frame.quality.is_some() => 0,
+                "ultra" => 2,
+                "high" => 1,
+                _ => 0,
+            };
+            globals.haze[1..3].copy_from_slice(&renge_core::mech::MIRROR_STEPS[fine]);
+        }
+        if self.haze.is_some() && !self.motion.away {
+            globals.haze[0] = renge_core::mech::HAZE_FAR;
         }
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
-        self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, mirror: [0.0; 4], ..globals });
+        self.vf.base = Some(Globals { fog_color: frame.globals.fog_color, mirror: [0.0; 4], haze: [0.0; 4], ..globals });
         self.gui_fog = Self::gui_fog(&globals);
         self.gui_exposure = globals.params[1];
         self.gui_lightgrid = globals.lightgrid;

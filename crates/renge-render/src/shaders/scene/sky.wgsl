@@ -280,6 +280,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     c += night_stars(dir, px_ang);
     c = add_sun_disc(c, dir);
     c = add_moon_disc(c, dir);
+    c = hazed_sky(c, in.ndc);
 //#if PIXEL_PROBE
     pixel_probe_push(in.pos, 5.0, 0u, 1.0, c, 0.0, dir, 0.0, vec3<f32>(0.0), 1.0, vec3<f32>(0.0), 1.0, vec3<f32>(0.0), 1.0, vec3<f32>(0.0), 0.0, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), c);
 //#endif

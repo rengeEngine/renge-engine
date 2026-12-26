@@ -139,7 +139,7 @@ writes it to files ([checks/renderer/README.md](../checks/renderer/README.md)).
 While nothing asks for it there is no pass and no memory for it.
 
 Upscaling (`crates/renge-render/src/upscale.rs`, the Upscaling setting,
-`RENGE_PERF_UPSCALING=auto|quality|balanced|performance|off`): the scene is drawn
+`RENGE_PERF_UPSCALING=auto|native|quality|balanced|performance|off`): the scene is drawn
 at `Target::size`, each frame shifted by another part of a pixel, and AMD's FSR 3.1
 (`upscale_fsr3.wgsl`, a port of the FidelityFX SDK's shaders) makes the picture
 at `Target::out` from it, the movement and the frames before. The finished
@@ -299,7 +299,8 @@ list of its stages. Each stage has a file:
 Stages share two plain structs: `Shown` is what holds for the whole frame (camera, size,
 settings), `Listed` is what it will draw. After the picture come `render/post.rs`
 (bloom, the final picture), `motion.rs`, `upscale.rs` and `bounce.rs`. `mirror.rs` keeps
-each finished scene for the next frame's reflections and contact shadows.
+each finished scene for the next frame's reflections and contact shadows. `haze.rs` fills the haze's cells before the
+scene is drawn; everything drawn reads them through `hazed` in `air.wgsl`.
 
 | Elsewhere in `render/` | |
 |---|---|
@@ -311,7 +312,7 @@ each finished scene for the next frame's reflections and contact shadows.
 | `targets.rs` | the textures a frame is drawn into |
 | `vf.rs` | ViewportFrames |
 
-The scene's shader is one program in 25 files, `shaders/scene/*.wgsl`, joined in the order
+The scene's shader is one program in 26 files, `shaders/scene/*.wgsl`, joined in the order
 `shaders/mod.rs` lists them. They see each other's functions. Lighting is in `surroundings.wgsl`
 (sky, reflections, bounced light), `sun.wgsl`, `lamps.wgsl` and `contact.wgsl`
 (shadows where things touch); how a surface uses it is in

@@ -34,5 +34,6 @@ struct ShadowSlot {
 @group(0) @binding(14) var brdf_lut: texture_2d<f32>;
 @group(0) @binding(24) var bounce_tex: texture_3d<f32>;
 @group(0) @binding(25) var mirror_tex: texture_2d<f32>;
+@group(0) @binding(26) var haze_tex: texture_3d<f32>;
 //#endif
 

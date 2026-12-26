@@ -404,13 +404,13 @@ mod tests {
         let Some(api) = super::get() else { return };
         use super::Kind::*;
         // The Client Tracker's API-Dump.json for 0.750.0.7502041 (commit 4cb17f21dbb5).
-        // (and our own Shader, shader_class.rs, and three of voice chat's:
+        // (and our own Shader and Haze, shader_class.rs and haze_class.rs, and three of voice chat's:
         // VoiceChatService.Enabled and VoiceRange, AudioDeviceInput.IsSpeaking)
-        let own = api.classes["Shader"].members.len();
-        assert_eq!(own, 6);
+        let own = api.classes["Shader"].members.len() + api.classes["Haze"].members.len();
+        assert_eq!(own, 6 + 7);
         let services = crate::doc::OWN_SERVICES;
         assert!(services.iter().all(|c| api.classes[*c].service && !api.classes[*c].creatable));
-        assert_eq!(api.classes.len(), 970 + 1 + services.len());
+        assert_eq!(api.classes.len(), 970 + 2 + services.len());
         assert_eq!(api.count(Property, false), 3909 + own + 3);
         assert_eq!(api.count(Function, false), 3725);
         assert_eq!(api.count(Event, false), 871);

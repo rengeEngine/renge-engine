@@ -343,7 +343,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
             } else {
                 refr_enc = mix(water_scene_encoded(px, max_px), water_scene_encoded(px1, max_px), k1);
             }
-            under = mix(scene_dec(refr_enc), lit, cover);
+            under = mix(unhazed(scene_dec(refr_enc), in_world), lit, cover);
         }
         let fres = clamp((clamp(0.78 - 2.5 * abs(dot(nr, v)), 0.0, 1.0) + 0.3) * in.color_refl.a, 0.0, 1.0);
         // SmoothWaterFSUnified.8 adds 10% of local diffuse radiance on
@@ -389,6 +389,7 @@ fn fs_water(in: WaterOut) -> @location(0) vec4<f32> {
         pp_w_fog = fog_amount(water_d);
         c = apply_fog(c, fog_rgb_at(in_world), pp_w_fog);
     }
+    c = hazed(c, in_world);
 //#if PIXEL_PROBE
     let pp_w_flags = 1u | 8u | select(0u, 128u, pp_w_fog > 0.001) | select(0u, 256u, g.bloom.z > 0.5);
     pixel_probe_push(in.clip, 6.0, pp_w_flags, 1.0, in.color_refl.rgb, 0.1, nm, 0.02, g.ambient.rgb, water_sky, g.outdoor.rgb * water_sky * sky_gain(), lg.y, water_env_cube, shadow, vec3<f32>(0.0), pp_w_fog, g.sun_color.rgb * g.sun_dir.w * shadow * WATER_SUN, vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), c);

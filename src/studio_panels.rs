@@ -166,7 +166,7 @@ fn fallback_explorer_order(class: &str) -> i32 {
         | "BoolValue"
         | "NumberValue"
         | "ObjectValue" => 30,
-        "LocalScript" | "RemoteFunction" | "BindableFunction" | "Decal" | "Texture" | "SurfaceAppearance" | "Shader" => 40,
+        "LocalScript" | "RemoteFunction" | "BindableFunction" | "Decal" | "Texture" | "SurfaceAppearance" | "Shader" | "Haze" => 40,
         "ModuleScript" | "RemoteEvent" | "BindableEvent" | "AuroraScript" => 50,
         "UnreliableRemoteEvent" => 51,
         "Model" => 100,

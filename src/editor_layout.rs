@@ -349,6 +349,12 @@ impl Editor {
                             ui.close();
                         }
                     }
+                    if group[0].1 == "character" {
+                        let parts = self.game.doc.selection.iter().any(|r| crate::haze_ui::takes(&self.game.doc, *r));
+                        if let Some(place) = ui.menu_button("Haze", |ui| crate::haze_ui::menu(ui, parts)).inner.flatten() {
+                            self.insert_haze(place, None);
+                        }
+                    }
                 }
             });
         });

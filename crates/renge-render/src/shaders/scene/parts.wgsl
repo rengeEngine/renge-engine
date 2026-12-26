@@ -779,6 +779,8 @@ fn part_shade(in: PartOut) -> vec4<f32> {
         if (f > 0.001) { pp_flags |= 128u; }
 //#endif
     }
+    // (glass that shows a picture of what is behind it: that has it already)
+    if (glass_scene_alpha < 0.0) { c = hazed(c, in_world); }
 //#if PIXEL_PROBE
     if (any(material_emission > vec3<f32>(0.0))) { pp_flags |= 1024u; }
     pixel_probe_push(in.clip, 1.0, pp_flags, alpha, pp_albedo, pp_rough, n, pp_f0, pp_ambient, pp_sv, pp_outdoor, pp_lgy, pp_env_diff, pp_shadow, pp_env_spec, pp_fog, pp_sun_diff, pp_sun_spec, pp_local_diff, pp_local_spec, c);

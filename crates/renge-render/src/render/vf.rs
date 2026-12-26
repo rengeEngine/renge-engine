@@ -687,6 +687,7 @@ impl Renderer {
                 &self.lightocc_view,
                 &self.bounce_view,
                 &self.mirror_view,
+                &self.haze_view,
                 &self.localgrid_view,
                 &self.studs_view,
                 &self.studs_sampler,

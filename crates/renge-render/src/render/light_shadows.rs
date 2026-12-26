@@ -318,6 +318,21 @@ impl LightShadows {
         }
     }
 
+    /// How many times bigger the maps are than the least; other ones are made
+    /// when a lamp next needs them.
+    pub(super) fn set_scale(&mut self, caps: &crate::gpu_caps::GpuCaps, scale: u32) {
+        // (a card that got the smallest at the start keeps it)
+        if self.disabled || self.desired_scale <= 1 || crate::gpu_health::oom_seen() {
+            return;
+        }
+        let most = caps.limits.max_texture_dimension_2d / renge_core::mech::LSHADOW_ATLAS;
+        let scale = scale.min(most).max(renge_core::mech::LSHADOW_SCALE[0]);
+        if scale != self.desired_scale {
+            self.desired_scale = scale;
+            self.allocated = false;
+        }
+    }
+
     /// Lazily allocates the full local-light shadow atlas + scratch blur
     /// workspace on first use. Returns `true` if `moments_view` changed and
     /// `globals_bg` must be rebound.

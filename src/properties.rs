@@ -1713,6 +1713,7 @@ impl Editor {
                 if class == "Shader" {
                     self.shader_code_row(ui, first);
                 }
+                self.haze_row(ui);
                 let mut p = Painter { ui, width, x0 };
                 for cat in &cats {
                     let rows: Vec<&Row> = cat

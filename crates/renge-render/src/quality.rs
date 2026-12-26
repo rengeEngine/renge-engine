@@ -101,6 +101,9 @@ impl Profile {
     pub fn reflections(self) -> bool {
         self.0 >= 20
     }
+    pub fn haze(self) -> &'static str {
+        match self.0 { 20.. => "high", 12.. => "medium", _ => "low" }
+    }
     pub fn contact_shadows(self) -> bool {
         self.0 >= 20
     }

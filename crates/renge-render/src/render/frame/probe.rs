@@ -34,6 +34,7 @@ impl Renderer {
                     pg.bounce_eye = self.bounce.as_ref().map_or(centre, |b| b.eye(centre)).extend(0.0).to_array();
                     pg.env_spec[3] = 0.0;
                     pg.mirror = [0.0; 4];
+                    pg.haze = [0.0; 4];
                     pg.fog_color = frame.globals.fog_color;
                     queue.write_buffer(&self.probe.globals_buf, 0, bytemuck::bytes_of(&pg));
                     let face_planes = frustum((ordinary.as_dmat4() * view_rel.as_dmat4()).as_mat4());

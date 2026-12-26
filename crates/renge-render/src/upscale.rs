@@ -27,6 +27,7 @@ impl Ask {
             "auto" if out[1] >= mech::UPSCALE_PERFORMANCE_PX => mech::UPSCALE_PERFORMANCE,
             "auto" if out[1] >= mech::UPSCALE_BALANCED_PX => mech::UPSCALE_BALANCED,
             "auto" => mech::UPSCALE_QUALITY,
+            "native" => 1.0,
             "quality" => mech::UPSCALE_QUALITY,
             "balanced" => mech::UPSCALE_BALANCED,
             "performance" => mech::UPSCALE_PERFORMANCE,
@@ -280,10 +281,11 @@ impl Upscaler {
         let f = self.frame;
         self.frame += 1;
         let [w, h] = self.size.map(|n| n as f32);
+        let sharpness = mech::UPSCALE_SHARPNESS[usize::from(self.ask.share >= 1.0)];
         let params = Params {
             size: [w, h, self.out[0] as f32, self.out[1] as f32],
             jitter: [self.jitter[0], self.jitter[1], self.was[0], self.was[1]],
-            look: [f.min(1 << 20) as f32, mech::UPSCALE_SHARPNESS, self.phases as f32, mech::UPSCALE_STUD_M],
+            look: [f.min(1 << 20) as f32, sharpness, self.phases as f32, mech::UPSCALE_STUD_M],
             depth: [mech::UPSCALE_SEE_THROUGH, mech::NEAR, mech::UPSCALE_GONE_NEARER, mech::UPSCALE_GONE_PX],
             depth_was,
         };
@@ -395,6 +397,7 @@ mod tests {
         // (cheap shading: it would cost more than it saves)
         assert_eq!(share("auto", [2940, 1912], 1.0), None);
         assert_eq!(share("quality", [2940, 1912], 0.0), Some(mech::UPSCALE_QUALITY));
+        assert_eq!(share("native", [2940, 1912], 2.0), Some(1.0));
         assert_eq!(share("off", [2940, 1912], 2.0), None);
         assert_eq!(share("quality", [64, 64], 2.0), None);
         assert_eq!(Ask { share: 0.5 }.drawn([2940, 1911]), [1470, 956]);

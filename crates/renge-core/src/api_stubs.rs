@@ -15,7 +15,7 @@ pub struct Stub {
     pub default: &'static str,
 }
 
-pub static STUBS: [Stub; 7468] = [
+pub static STUBS: [Stub; 7475] = [
     Stub { class: "Object", member: "ClassName", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "className", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "GetPropertyChangedSignal", kind: Kind::Function, read_only: false, default: "@signal" },
@@ -5440,7 +5440,7 @@ pub static STUBS: [Stub; 7468] = [
     Stub { class: "Players", member: "NumPlayers", kind: Kind::Property, read_only: true, default: "0" },
     Stub { class: "Players", member: "PreferredPlayers", kind: Kind::Property, read_only: true, default: "0" },
     Stub { class: "Players", member: "PreferredPlayersInternal", kind: Kind::Property, read_only: false, default: "0" },
-    Stub { class: "Players", member: "RespawnTime", kind: Kind::Property, read_only: false, default: "5" },
+    Stub { class: "Players", member: "RespawnTime", kind: Kind::Property, read_only: false, default: "0" },
     Stub { class: "Players", member: "UseStrafingAnimations", kind: Kind::Property, read_only: false, default: "false" },
     Stub { class: "Players", member: "localPlayer", kind: Kind::Property, read_only: true, default: "nil" },
     Stub { class: "Players", member: "numPlayers", kind: Kind::Property, read_only: true, default: "0" },
@@ -5522,7 +5522,7 @@ pub static STUBS: [Stub; 7468] = [
     Stub { class: "ColorCorrectionEffect", member: "ColorLutIntensity", kind: Kind::Property, read_only: false, default: "0" },
     Stub { class: "ColorCorrectionEffect", member: "Contrast", kind: Kind::Property, read_only: false, default: "0" },
     Stub { class: "ColorCorrectionEffect", member: "Saturation", kind: Kind::Property, read_only: false, default: "0" },
-    Stub { class: "ColorCorrectionEffect", member: "TintColor", kind: Kind::Property, read_only: false, default: "Color3.new(1, 1, 1)" },
+    Stub { class: "ColorCorrectionEffect", member: "TintColor", kind: Kind::Property, read_only: false, default: "Color3.new()" },
     Stub { class: "ColorGradingEffect", member: "TonemapperPreset", kind: Kind::Property, read_only: false, default: "Enum.TonemapperPreset.Default" },
     Stub { class: "DepthOfFieldEffect", member: "FarIntensity", kind: Kind::Property, read_only: false, default: "0" },
     Stub { class: "DepthOfFieldEffect", member: "FocusDistance", kind: Kind::Property, read_only: false, default: "0" },
@@ -6362,6 +6362,13 @@ pub static STUBS: [Stub; 7468] = [
     Stub { class: "Shader", member: "Texture2", kind: Kind::Property, read_only: false, default: "\"\"" },
     Stub { class: "Shader", member: "Texture3", kind: Kind::Property, read_only: false, default: "\"\"" },
     Stub { class: "Shader", member: "Texture4", kind: Kind::Property, read_only: false, default: "\"\"" },
+    Stub { class: "Haze", member: "Clumps", kind: Kind::Property, read_only: false, default: "0.6" },
+    Stub { class: "Haze", member: "Color", kind: Kind::Property, read_only: false, default: "Color3.new(1, 1, 1)" },
+    Stub { class: "Haze", member: "Density", kind: Kind::Property, read_only: false, default: "0.3" },
+    Stub { class: "Haze", member: "Drift", kind: Kind::Property, read_only: false, default: "1.5" },
+    Stub { class: "Haze", member: "Enabled", kind: Kind::Property, read_only: false, default: "true" },
+    Stub { class: "Haze", member: "Fade", kind: Kind::Property, read_only: false, default: "2" },
+    Stub { class: "Haze", member: "LightBeams", kind: Kind::Property, read_only: false, default: "1" },
     Stub { class: "SystemThemeService", member: "getSystemTheme", kind: Kind::Function, read_only: false, default: "Enum.SystemThemeValue.error" },
     Stub { class: "SystemThemeService", member: "isSystemThemeAvailable", kind: Kind::Function, read_only: false, default: "false" },
     Stub { class: "SystemThemeService", member: "setAppIcon", kind: Kind::Function, read_only: false, default: "nil" },

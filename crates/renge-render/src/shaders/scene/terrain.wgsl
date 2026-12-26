@@ -322,6 +322,7 @@ fn fs_grass(in: GrassOut) -> @location(0) vec4<f32> {
             pp_g_fog = fog_amount(length(in.world - g.cam_pos.xyz));
             c = apply_fog(c, fog_rgb_at(in.world), pp_g_fog);
         }
+        c = hazed(c, in.world);
 //#if PIXEL_PROBE
         pixel_probe_push(in.clip, 7.0, 2u | select(0u, 128u, pp_g_fog > 0.001), 1.0, blade_base, 0.8, grid_n, 0.04, g.low_ambient.rgb, grid.x, g.low_outdoor.rgb * grid.x * sky_gain(), grid.y, vec3<f32>(0.0), shadow, vec3<f32>(0.0), pp_g_fog, in.grass_direct * shadow * sun_cover(), vec3<f32>(0.0), local_grid_light(in.world, grid_n), vec3<f32>(0.0), c);
 //#endif
@@ -358,6 +359,7 @@ fn fs_grass(in: GrassOut) -> @location(0) vec4<f32> {
         pp_g_fog = fog_amount(cam_d);
         grass_c = apply_fog(grass_c, fog_rgb_at(in.world), pp_g_fog);
     }
+    grass_c = hazed(grass_c, in.world);
 //#if PIXEL_PROBE
     pixel_probe_push(in.clip, 7.0, 1u | select(0u, 128u, pp_g_fog > 0.001) | select(0u, 256u, g.bloom.z > 0.5), 1.0, blade_base, 0.8, in.normal_ao.xyz, 0.04, grass_ambient, sv, grass_outdoor * sv, lg.y, vec3<f32>(0.0), grass_shadow, vec3<f32>(0.0), pp_g_fog, in.grass_direct * grass_shadow, vec3<f32>(0.0), grass_local.diffuse, grass_local.specular, grass_c);
 //#endif
@@ -543,6 +545,7 @@ fn terrain_shade(in: TerrainOut) -> vec4<f32> {
         if (g.fog.z > 0.5) {
             c = apply_fog(c, fog_rgb_at(in_world), fog_amount(length(in_world - g.cam_pos.xyz)));
         }
+        c = hazed(c, in_world);
         return vec4<f32>(c, 1.0);
     }
     // Stage 1 (FS HQ): tap only mat_albedo to get heights, compute height-blend
@@ -708,6 +711,7 @@ fn terrain_shade(in: TerrainOut) -> vec4<f32> {
         pp_t_fog = fog_amount(cam_d);
         c = apply_fog(c, fog_rgb_at(in_world), pp_t_fog);
     }
+    c = hazed(c, in_world);
 //#if PIXEL_PROBE
     let pp_t_flags = 1u | 64u | select(0u, 128u, pp_t_fog > 0.001) | select(0u, 256u, g.bloom.z > 0.5);
     pixel_probe_push(in.clip, 4.0, pp_t_flags, 1.0, base, rough, n, (f0.r + f0.g + f0.b) / 3.0, g.ambient.rgb, sv, g.outdoor.rgb * sv * sky_gain(), lg.y, sky_diffuse * (1.0 - metal), shadow, terrain_env_spec, pp_t_fog, sun_diffuse * (1.0 - metal), terrain_sun_spec, terrain_local.diffuse, terrain_local_spec, c);

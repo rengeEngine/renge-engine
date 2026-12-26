@@ -1112,10 +1112,10 @@ fn upscaling_keeps_the_picture_and_costs_nothing_when_off() {
     let full = draw(&mut r, "off", 2);
     assert!(glow(&full) > 1000, "the strip has no glow: {}", glow(&full));
     assert!(r.upscaler.is_none() && !r.motion.wanted);
-    for how in ["quality", "balanced", "performance"] {
+    for how in ["native", "quality", "balanced", "performance"] {
         let px = draw(&mut r, how, 40);
         let drawn = r.target.as_ref().unwrap().size;
-        assert!(drawn[0] < 660 && drawn[1] < 440, "{how}: {drawn:?}");
+        assert!(if how == "native" { drawn == [960, 640] } else { drawn[0] < 660 && drawn[1] < 440 }, "{how}: {drawn:?}");
         let off = full.chunks_exact(4).zip(px.chunks_exact(4)).filter(|(a, b)| (0..3).any(|i| a[i].abs_diff(b[i]) > 40)).count();
         // (edges are smoothed another way)
         assert!(off * 100 < full.len() / 4 * 3, "{how}: {off} pixels are another color");
@@ -1123,6 +1123,25 @@ fn upscaling_keeps_the_picture_and_costs_nothing_when_off() {
     }
     assert!(draw(&mut r, "off", 2) == full, "off is not as before");
     assert!(r.upscaler.is_none() && !r.motion.wanted);
+}
+
+/// Sharper lamp shadows are bigger maps for as many lamps, made when a lamp
+/// next needs them.
+#[test]
+fn lamp_shadow_maps_grow_with_the_setting() {
+    use renge_core::mech::{LSHADOW_ATLAS, LSHADOW_FACE, LSHADOW_SCALE};
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, _)) = setup() else { return };
+    if r.reduced || r.lshadow.disabled || r.lshadow.desired_scale < LSHADOW_SCALE[0] {
+        return;
+    }
+    for scale in [LSHADOW_SCALE[1], LSHADOW_SCALE[0]] {
+        r.lshadow.set_scale(&r.caps, scale);
+        assert!(r.lshadow.ensure_allocated(&rs.device), "{scale}: no new maps");
+        assert_eq!((r.lshadow.atlas_side, r.lshadow.unit), (LSHADOW_ATLAS * scale, LSHADOW_FACE * scale));
+        r.lshadow.set_scale(&r.caps, scale);
+        assert!(!r.lshadow.ensure_allocated(&rs.device), "{scale}: made again for nothing");
+    }
 }
 
 /// A lamp in a dark room lights the floor on every shading detail, about
@@ -1351,6 +1370,81 @@ fn a_low_box_shades_the_floor_where_it_stands() {
     assert!(on * 2 < off, "no shadow behind the box: {on}, without the setting {off}");
     let (off, on) = (floor(18, 4.0), floor(21, 4.0));
     assert!(on.abs_diff(off) < 4, "the open floor went from {off} to {on}");
+}
+
+/// Haze shows a lamp's light in the air, only where the haze is, and not
+/// through a wall in front of it; without any there is nothing to draw it with.
+#[test]
+fn haze_shows_a_lamp_in_the_air_but_not_through_a_wall() {
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    if r.reduced || r.tight || !r.caps.haze() {
+        return;
+    }
+    let mut d = renge_core::doc::Document::empty();
+    d.ensure_services();
+    let ws = d.workspace().unwrap();
+    d.insert(ws, renge_core::haze_class::area([0.0, 0.0, -20.0], [16.0, 16.0, 16.0]));
+    let areas = crate::haze::Areas::default().gather(&mut d, Vec3::ZERO);
+    assert_eq!(areas.len(), 1);
+    let lamp = LightRaw {
+        pos_range: [0.0, 3.0, -20.0, 40.0],
+        color: [3.0, 3.0, 3.0, 0.0],
+        dir: [0.0, -1.0, 0.0, 0.0],
+        surface_u: [1.0, 0.0, 0.0, 0.0],
+        surface_v: [0.0, 0.0, 1.0, 0.0],
+        extra: [0.0, 0.0, 0.0, -1.0],
+    };
+    // The middle of the picture, looking along -z, and a place left of the haze.
+    let look = |r: &mut Renderer| {
+        let proj = Mat4::perspective_infinite_reverse_rh(1.0, 16.0 / 9.0, renge_core::mech::NEAR);
+        let mut globals: Globals = bytemuck::Zeroable::zeroed();
+        let rel = proj * Mat4::look_to_rh(Vec3::ZERO, -Vec3::Z, Vec3::Y);
+        globals.view_proj = rel.to_cols_array_2d();
+        globals.inv_view_proj = rel.inverse().to_cols_array_2d();
+        globals.params = [1.0, 1.0, 0.0, 0.0];
+        globals.env_spec[2] = 1.0; // Realistic lighting
+        globals.sun_dir = [0.0, 1.0, 0.0, 0.0];
+        globals.perf = [2.0, 0.0, 0.0, 0.0];
+        let frame = Frame {
+            globals,
+            postfx: Default::default(),
+            quality: Some(crate::quality::Profile::at(21)),
+            cull_view_proj: Mat4::perspective_rh(1.0, 16.0 / 9.0, 0.1, 1000.0) * Mat4::look_to_rh(Vec3::ZERO, -Vec3::Z, Vec3::Y),
+            fov_y: 1.0,
+            lights: &[lamp],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(Vec3::ZERO, -Vec3::Z, [0.5 * 16.0 / 9.0, 0.5], Vec3::Y, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        for _ in 0..4 {
+            r.render(&rs, [640, 360], &frame);
+            r.finish_frame(&rs);
+        }
+        let (w, h, px) = r.read_frame(&rs).expect("read_frame");
+        [w as usize / 2, w as usize / 16].map(|x| i32::from(px[(h as usize / 2 * w as usize + x) * 4]))
+    };
+    // A dark wall far behind, to look at.
+    r.set_item(Ref::new(), vec![part(block.clone(), MeshKind::Block, Vec3::new(0.0, 0.0, -90.0), Vec3::new(200.0, 200.0, 4.0))]);
+    let [clear, clear_aside] = look(&mut r);
+    assert!(r.haze.is_none());
+    r.set_haze(areas);
+    let [hazy, hazy_aside] = look(&mut r);
+    assert!(hazy > clear + 15, "no light in the haze: {hazy}, without it {clear}");
+    assert!((hazy_aside - clear_aside).abs() < 4, "haze outside its area: {clear_aside} became {hazy_aside}");
+    r.set_item(Ref::new(), vec![part(block.clone(), MeshKind::Block, Vec3::new(0.0, 0.0, -8.0), Vec3::new(60.0, 40.0, 1.0))]);
+    let [behind, _] = look(&mut r);
+    r.set_haze(Vec::new());
+    let [wall, _] = look(&mut r);
+    assert!(r.haze.is_none(), "kept with nothing to draw");
+    assert!((behind - wall).abs() < 4, "haze behind a wall shows through it: {wall} became {behind}");
 }
 
 /// Shader constants that say "mech::NAME" match that value.

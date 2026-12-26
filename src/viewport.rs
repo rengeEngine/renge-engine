@@ -539,6 +539,9 @@ fn ray_scene_part_for_pick(
     sp: &renge_render::scene::ScenePart,
     _hover: Option<&egui::Context>,
 ) -> Option<(f32, Vec3)> {
+    if sp.draw.alpha <= 0.02 && renge_core::haze_class::unseen_area(doc, sp.r) {
+        return None;
+    }
     let Some(class) = doc.class_of(sp.r) else {
         return enter_obb_normal(ray, &sp.xf, sp.size);
     };
@@ -713,6 +716,9 @@ impl Editor {
             }
             max_t
         });
+        if !lock_tool {
+            best = self.pick_haze(rect, p, best.map_or(f32::INFINITY, |b| b.0)).or(best);
+        }
         if let Some((at, on_top, ar)) = adorn {
             if on_top || best.is_none_or(|(bt, _)| at < bt) {
                 return Some(ar);
@@ -2184,6 +2190,7 @@ impl Editor {
             if !self.clean_view && !driving {
                 self.append_light_guide_lines(&mut lines);
                 self.append_explosion_guide_lines(&mut lines);
+                self.append_haze_outlines(&mut lines);
                 self.append_debug_gizmo_lines(&mut lines);
             }
         }
@@ -6271,6 +6278,36 @@ pub(crate) mod gizmo_tests {
         assert_eq!(major_1, 90.0);
         let (minor_2, _) = rotate_tick_step(2.0).unwrap();
         assert!((360.0 / minor_2) <= 72.5);
+    }
+
+    /// Clicks go through an area of haze to what stands in it; its outline picks it.
+    #[test]
+    fn a_haze_area_is_picked_by_its_outline() {
+        let (mut app, part, rect) = scale_test_editor(Vec3::new(4.0, 2.0, 4.0), Vec3::new(0.0, 2.0, 0.0));
+        let ed = &mut app.ed;
+        let ws = ed.game.doc.workspace().unwrap();
+        let area = ed.game.doc.insert(ws, renge_core::haze_class::area([0.0, 2.0, 0.0], [8.0, 6.0, 8.0]));
+        ed.game.scene.sync(&mut ed.game.doc);
+        let cam = ed.game.cam.pos;
+        ed.game.lighting.haze.gather(&mut ed.game.doc, cam);
+        let on = |ed: &Editor, p: Vec3| ed.pick(rect, ed.game.cam.project(rect, p).expect("in view"), true);
+        assert_eq!(on(ed, Vec3::new(0.0, 2.0, 0.0)), Some(part));
+        // (a corner nearest the camera, which nothing hides)
+        let corner = Vec3::new(4.0f32.copysign(cam.x), 5.0, 4.0f32.copysign(cam.z));
+        assert_eq!(on(ed, corner), Some(area));
+        let mut lines = Vec::new();
+        ed.append_haze_outlines(&mut lines);
+        assert_eq!(lines.len(), 24);
+        // Picking a thickness (Heavy) sets the Haze in the selected part.
+        let haze = ed.game.doc.dom.get_by_ref(area).unwrap().children()[0];
+        ed.game.doc.selection = vec![area];
+        assert_eq!(ed.selected_hazes(), [haze]);
+        ed.game.doc.selection = vec![haze, area];
+        assert_eq!(ed.selected_hazes(), [haze]);
+        // One that can be seen is a part like any other.
+        ed.game.doc.set_prop_live(area, ustr("Transparency"), Variant::Float32(0.5));
+        ed.game.scene.sync(&mut ed.game.doc);
+        assert_eq!(on(ed, Vec3::new(0.0, 2.0, 0.0)), Some(area));
     }
 
     static LIGHT_GUIDE_SETTING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

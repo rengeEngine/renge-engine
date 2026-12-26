@@ -86,6 +86,9 @@ pub struct Globals {
     /// w over 0 (mirror.rs `contact`): shadows where things touch (shaders/scene contact.wgsl) on.
     pub mirror_vp: [[f32; 4]; 4],
     pub mirror: [f32; 4],
+    /// x how far haze (haze.rs) is drawn, 0 none; yz reflections (mirror.rs):
+    /// steps at most along a ray, and pixels at least between them.
+    pub haze: [f32; 4],
 }
 
 /// One local light as the shader reads it (see `Light` in shaders/scene).
@@ -109,10 +112,10 @@ pub const UNIFORM_MAX_LIGHTS: usize = 64;
 /// Globals bindings the reduced set leaves out: the local light shadow
 /// atlas (15), local light shadow slots (17), the BRDF table (14), the
 /// scene probe's blend target (21) and the lights per cell (23; every
-/// light is walked there), the light that bounces (24) and reflections (25). With them the part pass binds 10 + 3 + 2
+/// light is walked there), the light that bounces (24), reflections (25) and haze (26). With them the part pass binds 10 + 3 + 2
 /// textures, post 10 + 3 + 3: OpenGL's 16 texture units per pipeline, and
 /// zero storage buffers on OpenGL 4.0.
-pub const REDUCED_BINDINGS: [u32; 7] = [14, 15, 17, 21, 23, 24, 25];
+pub const REDUCED_BINDINGS: [u32; 8] = [14, 15, 17, 21, 23, 24, 25, 26];
 
 /// Additional globals bindings dropped in ultra-tight mode (an OpenGL driver with
 /// MAX_TEXTURE_IMAGE_UNITS = 13): voxel occupancy (12) and indoor probe (13).

@@ -862,7 +862,7 @@ impl Bench {
     fn room(&self) -> u32 {
         let s = &self.setup;
         // (what shaders/scene reads for a part, by binding set: render/ `with_caps_inner`)
-        let taken = if s.tight { 11 } else if s.reduced { 13 } else { 19 };
+        let taken = if s.tight { 11 } else if s.reduced { 13 } else { 20 };
         self.device.limits().max_sampled_textures_per_shader_stage.saturating_sub(taken).min(4)
     }
 

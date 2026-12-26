@@ -89,6 +89,7 @@ impl Renderer {
         let Grids { lightgrid_tex, lightgrid_view, localgrid_tex, localgrid_view, lightocc_tex, lightocc_view } = Grids::new(device);
         let bounce_view = crate::bounce::none(device);
         let mirror_view = crate::mirror::none(device);
+        let haze_view = crate::haze::none(device);
         let (sky_tex, sky_view) = Self::cube_view(
             device,
             queue,
@@ -171,6 +172,7 @@ impl Renderer {
             &lightocc_view,
             &bounce_view,
             &mirror_view,
+            &haze_view,
             &localgrid_view,
             &studs_view,
             &studs_sampler,
@@ -196,6 +198,7 @@ impl Renderer {
             &lightocc_view,
             &bounce_view,
             &mirror_view,
+            &haze_view,
             &localgrid_view,
             &studs_view,
             &studs_sampler,
@@ -453,6 +456,10 @@ impl Renderer {
             mirror: None,
             mirror_of: None,
             mirror_view,
+            haze: None,
+            haze_bg: None,
+            haze_view,
+            haze_areas: Vec::new(),
             studs_view,
             studs_sampler,
             low_material_sampler,
@@ -536,6 +543,7 @@ impl Renderer {
         lightocc: &wgpu::TextureView,
         bounce: &wgpu::TextureView,
         mirror: &wgpu::TextureView,
+        haze: &wgpu::TextureView,
         localgrid: &wgpu::TextureView,
         studs: &wgpu::TextureView,
         studs_sampler: &wgpu::Sampler,
@@ -636,6 +644,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 20, resource: B::TextureView(localgrid) },
                 wgpu::BindGroupEntry { binding: 24, resource: B::TextureView(bounce) },
                 wgpu::BindGroupEntry { binding: 25, resource: B::TextureView(mirror) },
+                wgpu::BindGroupEntry { binding: 26, resource: B::TextureView(haze) },
                 wgpu::BindGroupEntry {
                     binding: 19,
                     resource: B::TextureView(&materials.emission_view),
@@ -662,6 +671,7 @@ impl Renderer {
             &self.lightocc_view,
             &self.bounce_view,
             &self.mirror_view,
+            &self.haze_view,
             &self.localgrid_view,
             &self.studs_view,
             &self.studs_sampler,
@@ -687,6 +697,7 @@ impl Renderer {
             &self.lightocc_view,
             &self.bounce_view,
             &self.mirror_view,
+            &self.haze_view,
             &self.localgrid_view,
             &self.studs_view,
             &self.studs_sampler,
@@ -699,6 +710,33 @@ impl Renderer {
             self.reduced,
             self.tight,
         );
+        // (haze can't read what it is writing)
+        self.haze_bg = self.haze.as_ref().map(|_| Self::globals_group(
+            device,
+            &self.globals_layout,
+            &self.globals_buf,
+            &self.lights_buf,
+            &self.light_cells_buf,
+            &self.sky_view,
+            &self.sky_sampler,
+            &self.sun.atlas_view,
+            &self.lightgrid_view,
+            &self.lightocc_view,
+            &self.bounce_view,
+            &self.mirror_view,
+            &crate::haze::none(device),
+            &self.localgrid_view,
+            &self.studs_view,
+            &self.studs_sampler,
+            &self.low_material_sampler,
+            &self.materials,
+            &self.probe.slot_views[self.probe.cur],
+            &self.probe.slot_views[self.probe.next()],
+            &self.brdf_view,
+            &self.lshadow,
+            self.reduced,
+            self.tight,
+        ));
     }
 
     /// Compact one-line breakdown of GPU & CPU render buffers (in MiB) for
@@ -747,6 +785,31 @@ impl Renderer {
         self.mirror = want.then(|| crate::mirror::Mirror::new(device, t.size, t.samples, &t.hdr_view, &t.depth, uses));
         self.mirror_of = want.then(|| t.hdr_view.clone());
         self.mirror_view = self.mirror.as_ref().map_or_else(|| crate::mirror::none(device), |m| m.view().clone());
+        self.rebind_globals(device);
+    }
+
+    /// Where there is haze from the next frame on (haze.rs `Areas`).
+    pub fn set_haze(&mut self, areas: Vec<crate::haze::Area>) {
+        self.haze_areas = areas;
+    }
+
+    /// The haze's cells, made for the setting or let go. Other windows and
+    /// monitors have none.
+    pub(super) fn haze_cells(&mut self, device: &wgpu::Device, want: Option<[u32; 3]>) {
+        if self.motion.away {
+            return;
+        }
+        let want = want.filter(|_| !self.haze_areas.is_empty() && !self.reduced && !self.tight && self.caps.haze() && !crate::gpu_health::oom_seen());
+        match (&self.haze, want) {
+            (None, None) => return,
+            (Some(h), Some(cells)) if h.fits(cells) => return,
+            _ => {}
+        }
+        self.haze = want.map(|cells| {
+            let scene = shader_source(false, false, self.caps.limits.max_storage_buffers_per_shader_stage >= 1, full_mat_params(&self.caps));
+            crate::haze::Haze::new(device, cells, &scene, &self.globals_layout)
+        });
+        self.haze_view = self.haze.as_ref().map_or_else(|| crate::haze::none(device), |h| h.view().clone());
         self.rebind_globals(device);
     }
 

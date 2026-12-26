@@ -1223,6 +1223,11 @@ impl Editor {
                         actions.push(RowAction::InsertShader(t, r));
                     }
                 });
+                ui.menu_button("Haze", |ui| {
+                    if let Some(place) = crate::haze_ui::menu(ui, crate::haze_ui::takes(&self.game.doc, r)) {
+                        actions.push(RowAction::InsertHaze(place, r));
+                    }
+                });
             });
             ui.menu_button("Hierarchy", |ui| {
                 if item(ui, "Select Children", true) {
@@ -1450,6 +1455,7 @@ impl Editor {
                 }
                 self.insert_shader(t, Some(at));
             }
+            RowAction::InsertHaze(place, at) => self.insert_haze(place, Some(at)),
             RowAction::ImportModel(parent) => {
                 self.game.doc.selection = vec![parent];
                 self.insert_from_file();
@@ -1505,6 +1511,7 @@ impl Editor {
 
 enum RowAction {
     InsertShader(&'static renge_core::shader_class::Template, Ref),
+    InsertHaze(crate::haze_ui::Place, Ref),
     Toggle(Ref),
     Click(Ref, bool, bool),
     ClearSelection,

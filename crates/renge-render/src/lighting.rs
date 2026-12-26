@@ -647,6 +647,7 @@ pub fn globals(
         bounce_eye: Default::default(),
         mirror_vp: [[0.0; 4]; 4],
         mirror: [0.0; 4],
+        haze: [0.0; 4],
         sky_top: (sq(mech::SKY_GRADIENT_TOP)).extend(1.0).to_array(),
         sky_horizon: (sq(mech::SKY_GRADIENT_HORIZON)).extend(1.0).to_array(),
         params: [
