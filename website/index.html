@@ -4,176 +4,135 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Renge Engine</title>
-<meta name="description" content="An engine for 3D games that run on their own, on macOS, Windows and Linux. A native editor and player in Rust, games scripted in Luau, multiplayer over Steam.">
+<meta name="description" content="An open-source engine for 3D games on macOS, Windows and Linux. A native editor and renderer in Rust, games scripted in Luau, multiplayer over Steam.">
 <meta property="og:title" content="Renge Engine">
-<meta property="og:description" content="An engine for 3D games that run on their own, on macOS, Windows and Linux.">
+<meta property="og:description" content="An open-source engine for 3D games on macOS, Windows and Linux, scripted in Luau.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://rengeengine.github.io/renge-engine/">
 <meta property="og:image" content="https://rengeengine.github.io/renge-engine/img/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#201d27">
+<meta name="theme-color" content="#120e15">
 <link rel="icon" href="img/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="img/icon.png">
 <link rel="preload" href="fonts/ubuntu-light.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="icons.css">
 <link rel="stylesheet" href="style.css">
-<script src="data.js"></script>
-<script>
-// Before the first paint, so that a chosen color scheme or a closed panel doesn't flash.
-function applyScheme(id) {
-  const s = SCHEMES.find(s => s.id === id) || SCHEMES[0], root = document.documentElement;
-  for (const k in s.c) root.style.setProperty('--' + k, s.c[k]);
-  root.style.colorScheme = s.look;
-  root.dataset.scheme = s.id;
-  document.querySelector('meta[name=theme-color]').content = s.c.panel;
-  return s;
-}
-function keep(k, v) { try { return v === undefined ? localStorage.getItem('renge.' + k) : localStorage.setItem('renge.' + k, v); } catch { return null; } }
-applyScheme(keep('scheme'));
-for (const p of ['scene', 'inspector']) if (keep(p) === 'off') document.documentElement.classList.add('no-' + p);
-</script>
 </head>
 <body>
-<a class="skip" href="#top">Skip to the page</a>
+<a class="skip" href="#main">Skip to the page</a>
 
 <header class="bar">
-  <button class="logo" id="menu" aria-label="Contents" aria-expanded="false" aria-controls="scene"><img src="img/icon.svg" alt="" width="26" height="26"><i class="f-caret-down"></i></button>
-  <span class="file">Renge Engine</span>
-  <div class="test" role="group" aria-label="Tour">
-    <button id="play" aria-label="Play the tour" data-tip="Play: tour the page"><i class="f-player-play"></i></button>
-    <button id="stop" aria-label="Stop the tour" data-tip="Stop" disabled><i class="f-player-stop"></i></button>
-    <span id="testlabel">Tour</span>
-  </div>
-  <div class="right">
-    <button id="find" aria-label="Search" data-tip="Search (press /)"><i class="i-search"></i></button>
-    <a class="btn" href="https://github.com/rengeEngine/renge-engine"><i class="i-brand-github"></i><span>GitHub</span></a>
-  </div>
+  <a class="brand" href="#main"><img src="img/icon.svg" alt="" width="32" height="32">Renge Engine</a>
+  <nav id="nav" aria-label="Page">
+    <a href="#rendering">Rendering</a>
+    <a href="#editor">Editor</a>
+    <a href="#scripting">Scripting</a>
+    <a href="#play">Gameplay</a>
+    <a href="#ship">Shipping</a>
+    <a href="#docs">Docs</a>
+  </nav>
+  <a class="btn quiet" href="https://github.com/rengeEngine/renge-engine"><i class="i-brand-github" aria-hidden="true"></i>GitHub</a>
+  <button id="menu" aria-label="Menu" aria-expanded="false" aria-controls="nav"><i class="i-menu-2" aria-hidden="true"></i></button>
 </header>
 
-<div class="strip" role="toolbar" aria-label="Panels" aria-orientation="vertical">
-  <button id="t-scene" aria-pressed="true" aria-label="Scene panel" data-tip="Scene"><i class="i-list-tree"></i></button>
-  <a href="#materials" aria-label="Materials" data-tip="Materials"><i class="i-texture"></i></a>
-  <a href="#schemes" aria-label="Color schemes" data-tip="Color schemes"><i class="i-palette"></i></a>
-  <span></span>
-  <button id="t-inspector" aria-pressed="true" aria-label="Inspector panel" data-tip="Inspector"><i class="i-list-details"></i></button>
-  <a href="#build" aria-label="Build it" data-tip="Build it"><i class="i-terminal-2"></i></a>
-</div>
-
-<nav class="panel" id="scene" aria-label="Contents">
-  <h2>Scene <button class="x" data-close="scene" aria-label="Close the Scene panel"><i class="i-x"></i></button></h2>
-  <ul class="tree">
-    <li><a href="#top"><i class="f-caret-down"></i><i class="i-world blue"></i>World</a>
-      <ul>
-        <li><a href="#renderer"><i class="i-bulb yellow"></i>Renderer</a></li>
-        <li><a href="#materials"><i class="i-texture orange"></i>Materials</a></li>
-        <li><a href="#editor"><i class="i-layout-dashboard yellow"></i>Editor</a>
-          <ul><li><a href="#schemes"><i class="i-palette purple"></i>Color schemes</a></li></ul></li>
-        <li><a href="#movement"><i class="i-run green"></i>Movement</a></li>
-        <li><a href="#scripting"><i class="i-file-code green"></i>Scripting</a></li>
-        <li><a href="#sharing"><i class="i-users blue"></i>Steam and export</a></li>
-      </ul></li>
-    <li><a href="#build"><i class="f-caret-down hide"></i><i class="i-terminal-2 blue"></i>Build it</a></li>
-    <li><a href="#docs"><i class="f-caret-down hide"></i><i class="i-folder yellow"></i>Docs</a></li>
-    <li><a href="#about"><i class="f-caret-down hide"></i><i class="i-heart red"></i>Credits</a></li>
-  </ul>
-</nav>
-
-<aside class="panel" id="inspector" aria-label="Inspector">
-  <h2><span id="insp-title">Inspector</span> <button class="x" data-close="inspector" aria-label="Close the Inspector panel"><i class="i-x"></i></button></h2>
-  <div id="props"></div>
-</aside>
-
-<div class="frame" aria-hidden="true"></div>
-
-<main>
-<section id="top" class="hero">
-  <div class="intro">
-    <h1>An engine for 3D games that run on their own</h1>
-    <p>Renge Engine is a native editor and player written in Rust. You script games in Luau, play together over Steam, and export for macOS, Windows and Linux.</p>
-    <p class="dim">No account is needed, and the engine loads nothing from anyone's servers.</p>
-    <p class="actions"><a class="btn main" href="#build">Build it from source</a><a class="btn" href="#renderer">See what's in it</a></p>
+<main id="main">
+<section class="hero">
+  <picture>
+    <source media="(max-width: 700px)" srcset="img/shrine-tall.webp" width="900" height="1500">
+    <img src="img/shrine.webp" width="2400" height="1260" fetchpriority="high" alt="A flooded shrine at dusk, drawn by the engine: glowing pink lotus flowers on dark water, red pillars and paper lanterns, and a figure on stepping stones before a round gate with the setting sun in it">
+  </picture>
+  <video id="film" muted loop playsinline preload="none" data-src="img/shrine.mp4" aria-hidden="true" tabindex="-1"></video>
+  <div class="wrap">
+    <h1>An <span class="keep">open-source</span> engine for 3D&nbsp;games</h1>
+    <p>Build a world in a native editor, script it in Luau, play it with friends over Steam, and export it for macOS, Windows and Linux.</p>
+    <p class="actions"><a class="btn main" href="#start">Get started</a><a class="btn" href="#rendering">See what it can do</a></p>
   </div>
-  <div class="selected"><img src="img/mascot.webp" width="900" height="900" alt="A girl with long pink hair and a lotus hair clip, resting her cheek on her hand, beside the Renge lotus"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-</section>
-<figure class="view">
-  <img src="img/hall.webp" width="1600" height="1041" alt="A long hall with marble pillars, a wooden floor and dozens of colored lamps, drawn by the engine">
-  <svg class="axes" viewBox="0 0 90 90" aria-hidden="true"><path d="M14 74V14" stroke="#6fce7a"/><path d="M14 74H76" stroke="#e8505b"/><text x="10" y="10" fill="#6fce7a">Y</text><text x="80" y="78" fill="#e8505b">X</text><text x="6" y="88" fill="#6d8dff">Z</text></svg>
-  <figcaption>Dozens of colored lamps in one hall, drawn by the engine</figcaption>
-</figure>
-
-<section id="renderer">
-  <h2>Light that bounces, without ray tracing hardware</h2>
-  <p>Light spreads through every room on every preset. Drag across this dark room to compare version 0.18.0, with its black ceiling, to 0.21.0.</p>
-  <div class="compare" style="--x:50%">
-    <img src="img/after.webp" width="800" height="520" loading="lazy" alt="The room in 0.21.0, with light bounced onto the ceiling">
-    <img class="old" src="img/before.webp" width="800" height="520" loading="lazy" alt="The same room in 0.18.0, with a black ceiling">
-    <span class="tag l">0.18.0</span><span class="tag r">0.21.0</span><i class="handle"></i>
-    <input id="compare" type="range" min="0" max="100" value="50" aria-label="Compare 0.18.0 with 0.21.0">
-  </div>
-  <div class="two">
-    <figure><img src="img/materials.webp" width="1200" height="780" loading="lazy" alt="Spheres and boxes in metal, rust, plastic, stone and glass on a checkered marble floor"><figcaption>Metal, rust, glass, water and your own shaders</figcaption></figure>
-    <figure><img src="img/outside.webp" width="1200" height="780" loading="lazy" alt="A brick house by a river with trees and hills"><figcaption>Terrain, rivers and sun shadows</figcaption></figure>
-  </div>
-  <h3>Frames a second on a MacBook with an M4</h3>
-  <div class="scroll"><table>
-    <thead><tr><th>Scene</th><th>Low</th><th>Medium</th><th>High</th><th>Ultra</th></tr></thead>
-    <tbody>
-      <tr><td>Dark room</td><td>314</td><td>126</td><td>96</td><td>87</td></tr>
-      <tr><td>Outside</td><td>255</td><td>102</td><td>78</td><td>71</td></tr>
-      <tr><td>Fast movement, many effects</td><td>292</td><td>100</td><td>68</td><td>60</td></tr>
-    </tbody></table></div>
-  <p class="dim small">Version 0.21.0, full screen at 2940 × 1912. <a href="https://github.com/rengeEngine/renge-engine/blob/main/checks/renderer/results/0.21.0/README.md">How this was measured, and what still falls short</a></p>
+  <p class="credit"><span>Drawn by Renge Engine. <a href="https://github.com/rengeEngine/renge-engine/blob/main/website/scene/shrine.luau">The script that builds this scene</a></span><button id="pause" type="button" hidden>Pause</button></p>
 </section>
 
-<section id="materials">
-  <h2>75 materials, ready to use</h2>
-  <p>Each has normal, roughness and height maps, and all of them are CC0: use them in games you sell without naming anyone. Your own are stored with the place.</p>
-  <div class="picker">
-    <div class="search"><i class="i-search"></i><input id="matsearch" type="search" placeholder="Search Materials" aria-label="Search materials" autocomplete="off"></div>
-    <div class="balls" id="balls"></div>
-    <div class="foot"><span class="ball" id="matball"></span><div><strong id="matname"></strong><span id="matnote" class="dim"></span></div></div>
+<section id="rendering" class="band">
+  <div class="wrap">
+    <div class="head">
+      <h2>Light that fills the room</h2>
+      <p>Lamps, daylight and glowing surfaces bounce off walls and floors, on every graphics preset and without ray tracing hardware. Drag across the picture to turn the bounced light off and on.</p>
+    </div>
+    <div class="compare" style="--x:50%">
+      <img src="img/bounce-on.webp" width="1600" height="800" loading="lazy" alt="A room lit by one lamp, with bounced light: walls and ceiling can be read">
+      <img class="old" src="img/bounce-off.webp" width="1600" height="800" loading="lazy" alt="The same room without bounced light: the ceiling and corners are black">
+      <span class="tag l">Off</span><span class="tag r">On</span><i class="handle" aria-hidden="true"></i>
+      <input id="compare" type="range" min="0" max="100" value="50" aria-label="How much of the picture shows bounced light off">
+    </div>
+    <ul class="trio">
+      <li><img src="img/haze.webp" width="960" height="600" loading="lazy" alt="Warm light falling through bars into a hazy room, with long shadows on the floor"><h3>Haze and light beams</h3><p>Fill a room with air that shows the light in it. Anything in the way cuts its shadow out of the beam.</p></li>
+      <li><img src="img/materials.webp" width="1200" height="780" loading="lazy" alt="Spheres of gold, steel, rust, plastic, stone and glass on a checkered marble floor"><h3>Physically based materials</h3><p>Metal, glass, water and stone, with reflections of what is around them.</p></li>
+      <li><img src="img/lotus.webp" width="960" height="600" loading="lazy" alt="A glowing lotus on rippling water, close up"><h3>Your own shaders</h3><p>Write WGSL for a part, a material or the whole picture, and watch it change as you type. This water is one.</p></li>
+    </ul>
   </div>
-  <p class="dim small">Previews drawn for this page from each material's own maps.</p>
 </section>
 
-<section id="editor">
-  <h2>An editor with two layouts</h2>
-  <p>The side strip keeps one panel open next to the 3D view, as on this page. Floating tools puts them over the view instead. Panels dock on any side or pop out into their own window.</p>
-  <div class="shots">
-    <div class="tabs" role="tablist" aria-label="Editor layout">
+<section id="speed" class="band alt">
+  <div class="wrap split">
+    <div>
+      <h2>Fast at full resolution</h2>
+      <p>Frames a second on a MacBook with an M4, full screen at 2940 × 1912. Every effect in a preset is also a setting of its own, and FSR 3.1 upscaling is built in.</p>
+      <p class="small"><a href="https://github.com/rengeEngine/renge-engine/blob/main/checks/renderer/results/0.21.0/README.md">How this was measured, and what still falls short</a></p>
+    </div>
+    <div>
+      <div class="tabs" id="presets" role="group" aria-label="Graphics preset"></div>
+      <dl id="fps" aria-live="polite"></dl>
+      <noscript>High: dark room 96, outside 78, fast movement with many effects 68.</noscript>
+    </div>
+  </div>
+</section>
+
+<section id="materials" class="band">
+  <div class="wrap">
+    <div class="head">
+      <h2>75 materials in the box</h2>
+      <p>Each has normal, roughness and height maps, and all of them are CC0, so you can sell games made with them. Your own materials are stored with the place.</p>
+    </div>
+    <div class="mats">
+      <div class="big"><span class="ball" id="matball"></span><strong id="matname"></strong></div>
+      <div class="balls" id="balls" role="group" aria-label="Built-in materials"></div>
+    </div>
+  </div>
+</section>
+
+<section id="editor" class="band alt">
+  <div class="wrap">
+    <div class="head">
+      <h2>An editor that keeps out of the way</h2>
+      <p>Keep one panel open beside the view, or float the tools over it. Panels dock on any side and pop out into windows of their own.</p>
+    </div>
+    <div class="tabs" id="layouts" role="tablist" aria-label="Editor layout">
       <button role="tab" id="tab-strip" aria-controls="shot" aria-selected="true" data-src="img/editor.webp" data-alt="The editor with the side strip layout: scene list, 3D view and inspector">Side strip</button>
       <button role="tab" id="tab-float" aria-controls="shot" aria-selected="false" tabindex="-1" data-src="img/floating-tools.webp" data-alt="The floating tools layout, with the material picker open">Floating tools</button>
     </div>
     <div id="shot" role="tabpanel" aria-labelledby="tab-strip"><img src="img/editor.webp" width="1800" height="1091" loading="lazy" alt="The editor with the side strip layout: scene list, 3D view and inspector"></div>
+    <ul class="facts">
+      <li><h3>Assets follow a folder</h3><p>Save a model in Blender again and the game has it.</p></li>
+      <li><h3>Terrain tools</h3><p>Shape and paint the ground in the 3D view.</p></li>
+      <li><h3>Animation editor</h3><p>Make your own, or start from the built-in library.</p></li>
+      <li><h3>Edit together</h3><p>Share the open place with friends over Steam, and test it together.</p></li>
+    </ul>
   </div>
-  <ul class="facts">
-    <li><i class="i-folder yellow"></i><div><strong>Assets follow a folder</strong>Save a model in Blender again and the game has it.</div></li>
-    <li><i class="i-mountain green"></i><div><strong>Terrain and material tools</strong>Shape and paint the ground in the 3D view.</div></li>
-    <li><i class="i-movie red"></i><div><strong>Animation editor</strong>Make your own, or start from the built-in library.</div></li>
-    <li><i class="i-users blue"></i><div><strong>Edit together</strong>Share the open place with friends over Steam, and test it together.</div></li>
-  </ul>
-  <h3 id="schemes">Pick a color scheme</h3>
-  <p>These are the editor's own. Choosing one recolors this page.</p>
-  <div class="schemes" id="schemegrid" role="group" aria-label="Color scheme"></div>
 </section>
 
-<section id="movement">
-  <h2>Strafe, bunny hop and surf without a script</h2>
-  <p>Players move the way they do in a Source engine game. Hold Space and each landing jumps again before the ground can slow you. A slope steeper than about 45 degrees can't be stood on, so you slide along it and falling turns into speed.</p>
-  <figure><img src="img/killswitch.webp" width="1600" height="900" loading="lazy" alt="Killswitch, a game made with the engine: players vote for a map in the lobby"><figcaption>Killswitch, a game made with the engine</figcaption></figure>
-  <p>Every number is a setting on the character, and <code>Movement = "Classic"</code> brings back starting and stopping at once.</p>
-  <div class="inline-props" data-for="movement"></div>
-</section>
-
-<section id="scripting">
-  <h2>Typed Luau, with classes</h2>
-  <p>Write in the built-in editor, or open the place as a folder in Neovim: each save shows up in the open place at once.</p>
-  <div class="code">
-    <div class="tabs" role="tablist" aria-label="Example scripts">
-      <button role="tab" id="c1" aria-controls="p1" aria-selected="true"><i class="i-file-code green"></i>Animals</button>
-      <button role="tab" id="c2" aria-controls="p2" aria-selected="false" tabindex="-1"><i class="i-file-code blue"></i>IceSkates</button>
-      <button role="tab" id="c3" aria-controls="p3" aria-selected="false" tabindex="-1"><i class="i-file-code blue"></i>PlayButton</button>
+<section id="scripting" class="band">
+  <div class="wrap split code-split">
+    <div>
+      <h2>Scripts in typed Luau</h2>
+      <p>Luau is small, fast to learn and checks your types as you write. Use the built-in editor, or open the place as a folder in Neovim: each save shows up in the open place at once.</p>
+      <p>The editor comes with <span id="schemecount">many</span> color schemes. Try one on this code.</p>
+      <div class="schemes" id="schemes" role="group" aria-label="Color scheme"></div>
+      <p class="small dim">Classes are Luau's own and still experimental there, so their syntax may change.</p>
     </div>
+    <div class="code" id="code">
+      <div class="tabs" role="tablist" aria-label="Example scripts">
+        <button role="tab" id="c1" aria-controls="p1" aria-selected="true">Classes</button>
+        <button role="tab" id="c2" aria-controls="p2" aria-selected="false" tabindex="-1">Haze</button>
+        <button role="tab" id="c3" aria-controls="p3" aria-selected="false" tabindex="-1">Ice skates</button>
+      </div>
 <pre id="p1" role="tabpanel" aria-labelledby="c1" tabindex="0"><code>open class Animal
 	public name: string
 
@@ -197,43 +156,84 @@ class Dog extends Animal
 end
 
 print(Dog():speak())</code></pre>
-<pre id="p2" role="tabpanel" aria-labelledby="c2" tabindex="0" hidden><code>-- In DefaultPlayer.CharacterCode: the ground turns to ice
+<pre id="p2" role="tabpanel" aria-labelledby="c2" tabindex="0" hidden><code>-- Fill the hall with air that shows the light
+local haze = Instance.new("Haze")
+haze.Density = 0.4
+haze.LightBeams = 2
+haze.Parent = workspace.Hall.Air
+
+-- Let the picture get used to the dark
+local Lighting = game:GetService("Lighting")
+Lighting.AutoExposure = true</code></pre>
+<pre id="p3" role="tabpanel" aria-labelledby="c3" tabindex="0" hidden><code>-- In DefaultPlayer.CharacterCode: the ground turns to ice
 local humanoid = script.Parent:WaitForChild("Humanoid")
 
 humanoid:SetAttribute("Friction", 0.5)
 humanoid:SetAttribute("Acceleration", 2)</code></pre>
-<pre id="p3" role="tabpanel" aria-labelledby="c3" tabindex="0" hidden><code>-- In your own main menu: start the game
-script.Parent:WaitForChild("MenuAction"):Fire("Play")</code></pre>
-  </div>
-  <p class="dim small">Classes are Luau's own and still experimental there, so the syntax may change.</p>
-</section>
-
-<section id="sharing">
-  <h2>Play together, then ship it whole</h2>
-  <div class="two text">
-    <div>
-      <h3><i class="i-brand-steam blue"></i>Multiplayer over Steam</h3>
-      <p>Friends find each other in Steam lobbies and play peer to peer, up to 8 players with the host. Text chat and voice chat are built in.</p>
-      <p>What a game saves for a player follows them from host to host.</p>
-    </div>
-    <div>
-      <h3><i class="i-package orange"></i>Export for three systems</h3>
-      <p>Build for macOS, Windows and Linux from any one of them. Levels and assets are packed into one file, and players don't need the engine.</p>
-      <p>The main menu, Esc menu and settings page come with it, and you can replace each with your own.</p>
     </div>
   </div>
 </section>
 
-<section id="build">
-  <h2>Build it</h2>
-  <p>There is no ready-made download yet. You need <a href="https://rustup.rs">Rust</a>, and on some systems a little more.</p>
-  <div class="output">
-    <div class="tabs" role="tablist" aria-label="Your system">
-      <button role="tab" id="o1" aria-controls="n1" aria-selected="true"><i class="i-brand-apple"></i>macOS</button>
-      <button role="tab" id="o2" aria-controls="n2" aria-selected="false" tabindex="-1"><i class="i-brand-windows"></i>Windows</button>
-      <button role="tab" id="o3" aria-controls="n3" aria-selected="false" tabindex="-1"><i class="i-brand-debian"></i>Linux</button>
-      <button class="copy" id="copy" type="button"><i class="i-copy"></i><span aria-live="polite">Copy</span></button>
+<section id="play" class="game">
+  <img src="img/killswitch.webp" width="1600" height="900" loading="lazy" alt="Killswitch, a game made with the engine: a lobby with neon strips and lava along its walls">
+  <div class="wrap">
+    <h2>Movement that already feels good</h2>
+    <p>Players strafe, bunny hop and surf the way they do in a Source engine game, without a script. Every number behind it is a setting, and one switch brings back plain walking.</p>
+    <p class="small">Pictured: Killswitch, a game made with the engine.</p>
+  </div>
+</section>
+
+<section class="band" id="included">
+  <div class="wrap">
+    <h2>What else comes with it</h2>
+    <dl class="list">
+      <div><dt>Physics</dt><dd>Rigid bodies, joints and collision groups, with characters that ride moving platforms.</dd></div>
+      <div><dt>A player model</dt><dd>One rigged character with a library of animations, from idling to sword fights, all CC0.</dd></div>
+      <div><dt>Sound in 3D</dt><dd>Valve's Steam Audio places sounds around the listener, and walls muffle them.</dd></div>
+      <div><dt>Text and voice chat</dt><dd>Every game has a chat window without a script. Voice takes one line to turn on.</dd></div>
+      <div><dt>Terrain and water</dt><dd>Hills, rivers and grass, shaped in the editor or by a script.</dd></div>
+      <div><dt>Player saves</dt><dd>What a game saves for a player follows them from host to host.</dd></div>
+      <div><dt>First-person arms</dt><dd>One property keeps hands and tools from going into walls.</dd></div>
+      <div><dt>Menus</dt><dd>A main menu, an Esc menu and a settings page, each replaceable with your own.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section id="ship" class="band alt">
+  <div class="wrap split">
+    <div>
+      <h2>Your game, as its own program</h2>
+      <p>Export for macOS, Windows and Linux from any one of them. Levels, scripts and assets are packed into one file, and players need neither the engine nor an account.</p>
+      <h3>Multiplayer over Steam</h3>
+      <p>Friends find each other in Steam lobbies and play peer to peer, up to 8 players with the host. There are no servers to rent.</p>
     </div>
+    <ul class="tree" aria-label="What an exported game looks like">
+      <li><i class="i-folder" aria-hidden="true"></i><b>My Game</b>
+        <ul>
+          <li><i class="i-package" aria-hidden="true"></i><b>My Game.exe</b><span>The program</span></li>
+          <li><i class="i-brand-steam" aria-hidden="true"></i><b>steam_api64.dll</b><span>Steam's library</span></li>
+          <li><i class="i-volume" aria-hidden="true"></i><b>phonon.dll</b><span>3D sound</span></li>
+          <li><i class="i-folder" aria-hidden="true"></i><b>Data</b>
+            <ul>
+              <li><i class="i-world" aria-hidden="true"></i><b>Game.pak</b><span>Your whole game</span></li>
+              <li><i class="i-texture" aria-hidden="true"></i><b>Engine.pak</b><span>Built-in materials</span></li>
+            </ul></li>
+        </ul></li>
+    </ul>
+  </div>
+</section>
+
+<section id="start" class="band">
+  <div class="wrap split start">
+    <div>
+      <h2>Get started</h2>
+      <p>There is no ready-made download yet, so you build the engine from source. You need <a href="https://rustup.rs">Rust</a>, and on some systems a little more.</p>
+      <div class="output">
+        <div class="tabs" role="tablist" aria-label="Your system">
+          <button role="tab" id="o1" aria-controls="n1" aria-selected="true"><i class="i-brand-apple" aria-hidden="true"></i>macOS</button>
+          <button role="tab" id="o2" aria-controls="n2" aria-selected="false" tabindex="-1"><i class="i-brand-windows" aria-hidden="true"></i>Windows</button>
+          <button role="tab" id="o3" aria-controls="n3" aria-selected="false" tabindex="-1"><i class="i-brand-debian" aria-hidden="true"></i>Linux</button>
+        </div>
 <pre id="n1" role="tabpanel" aria-labelledby="o1" tabindex="0"><code data-plain><span class="com"># once: Apple's command line tools</span>
 xcode-select --install
 
@@ -252,50 +252,57 @@ git clone https://github.com/rengeEngine/renge-engine.git
 cd renge-engine
 cargo build --release
 ./target/release/renge-engine</code></pre>
-    <p class="warn"><i class="i-server"></i><span>The engine is made and measured on a Mac. The newest renderer hasn't been tried on Windows, on Linux or on an NVIDIA card yet. <a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/ENGINE-GAPS.md">What games may still miss</a></span></p>
+        <button class="btn" id="copy" type="button"><i class="i-copy" aria-hidden="true"></i><span aria-live="polite">Copy</span></button>
+      </div>
+      <p class="small dim">The engine is made and measured on a Mac. The newest renderer hasn't been tried on Windows, on Linux or on an NVIDIA card yet. <a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/ENGINE-GAPS.md">What games may still miss</a></p>
+    </div>
+    <img class="mascot" src="img/mascot.webp" width="900" height="900" loading="lazy" alt="Renge, the engine's mascot: a girl with long pink hair and a lotus hair clip, resting her cheek on her hand">
   </div>
 </section>
 
-<section id="docs">
-  <h2>Docs</h2>
-  <h3>Making a game</h3>
-  <ul class="files">
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CUSTOM-ASSETS.md"><i class="i-cube blue"></i>Materials, meshes and animations</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/MOVEMENT.md"><i class="i-run green"></i>Movement</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/ANIMATION.md"><i class="i-movie red"></i>Animation</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/AUDIO.md"><i class="i-volume blue"></i>Sound in 3D</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/SHADERS.md"><i class="i-wand purple"></i>Shaders</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CHAT.md"><i class="i-messages purple"></i>Text and voice chat</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/SERVICES.md"><i class="i-server green"></i>Services and their names</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CLASSES.md"><i class="i-code orange"></i>Classes in scripts</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/NEOVIM.md"><i class="i-keyboard green"></i>Scripting in Neovim</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/EXPORT.md"><i class="i-file-export orange"></i>Exporting</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/STEAM.md"><i class="i-brand-steam blue"></i>Multiplayer over Steam</a></li>
-  </ul>
-  <h3>Working on the engine</h3>
-  <ul class="files">
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/AGENTS.md"><i class="i-book yellow"></i>Where to start</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/DEVELOPING.md"><i class="i-folders yellow"></i>Crates, files and test tools</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CORRECT.md"><i class="i-check green"></i>What "correct" means</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/RENDERER-PLAN.md"><i class="i-bulb yellow"></i>Where the renderer is going</a></li>
-    <li><a href="https://github.com/rengeEngine/renge-engine/issues"><i class="i-bug red"></i>Report a bug</a></li>
-  </ul>
+<section id="docs" class="band alt">
+  <div class="wrap">
+    <h2>Docs</h2>
+    <div class="docs">
+      <div><h3>World</h3><ul>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CUSTOM-ASSETS.md">Materials, meshes and sounds</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/SHADERS.md">Shaders</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/HAZE.md">Haze and light beams</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/EXPOSURE.md">Exposure</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/AUDIO.md">Sound in 3D</a></li>
+      </ul></div>
+      <div><h3>Gameplay</h3><ul>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/MOVEMENT.md">Movement</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/ANIMATION.md">Animation</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/FIRST-PERSON.md">First-person arms</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CHAT.md">Text and voice chat</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/STEAM.md">Multiplayer over Steam</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/EXPORT.md">Exporting</a></li>
+      </ul></div>
+      <div><h3>Scripting</h3><ul>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/SERVICES.md">Services and their names</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/CLASSES.md">Classes</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/NEOVIM.md">Scripting in Neovim</a></li>
+      </ul></div>
+      <div><h3>The engine itself</h3><ul>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/AGENTS.md">Where to start</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/DEVELOPING.md">Crates, files and test tools</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/RENDERER-PLAN.md">Where the renderer is going</a></li>
+        <li><a href="https://github.com/rengeEngine/renge-engine/issues">Report a bug</a></li>
+      </ul></div>
+    </div>
+  </div>
 </section>
-
-<footer id="about">
-  <h2>Built on rustudio</h2>
-  <p>Renge Engine is a heavily modified version of <a href="https://github.com/rustudio-org/rustudio">rustudio</a>. The object model, the Luau runtime, physics, terrain and the script editor all started there, and Renge Engine would not exist without them. <a href="https://github.com/rengeEngine/renge-engine#how-different-it-is-from-rustudio">What was replaced, added and kept</a></p>
-  <p>The code is <a href="https://github.com/rengeEngine/renge-engine/blob/main/LICENSE">GPL-3.0-only</a>. The materials are CC0, from ambientCG and Poly Haven, and so are the player model and its animations, by Quaternius. Icons are Tabler's. <a href="https://github.com/rengeEngine/renge-engine/blob/main/CREDITS.md">Everyone whose work is in here</a></p>
-  <p class="dim small">Renge Engine is an independent project. It is not made, endorsed or supported by Roblox Corporation; Roblox and Roblox Studio are its trademarks.</p>
-</footer>
 </main>
 
-<div class="status" aria-hidden="true"><b id="s-name">World</b><span>Version 0.21.0</span><span id="s-cam">Camera 0, 0, 0</span><span id="s-hint" class="dim"></span><span class="end">GPL-3.0-only</span></div>
-
-<dialog id="palette" aria-label="Search">
-  <div class="search"><i class="i-search"></i><input id="q" type="text" placeholder="Search sections, docs and color schemes" aria-label="Search" autocomplete="off" role="combobox" aria-expanded="true" aria-controls="hits"></div>
-  <ul id="hits" role="listbox"></ul>
-</dialog>
+<footer class="band">
+  <div class="wrap">
+    <p>Renge Engine is a heavily modified version of <a href="https://github.com/rustudio-org/rustudio">rustudio</a>. The object model, the Luau runtime, physics, terrain and the script editor all started there, and Renge Engine would not exist without them. <a href="https://github.com/rengeEngine/renge-engine#how-different-it-is-from-rustudio">What was replaced, added and kept</a></p>
+    <p>The code is <a href="https://github.com/rengeEngine/renge-engine/blob/main/LICENSE">GPL-3.0-only</a>; here is <a href="https://github.com/rengeEngine/renge-engine/blob/main/docs/EXPORT.md#what-to-check-before-selling">what that means for a game you sell</a>. The materials are CC0, from ambientCG and Poly Haven, and so are the player model and its animations, by Quaternius. Icons are Tabler's. <a href="https://github.com/rengeEngine/renge-engine/blob/main/CREDITS.md">Everyone whose work is in here</a></p>
+    <p class="dim">Renge Engine is an independent project. It is not made, endorsed or supported by Roblox Corporation; Roblox and Roblox Studio are its trademarks.</p>
+  </div>
+</footer>
+<script src="data.js"></script>
 <script src="site.js"></script>
 </body>
 </html>
