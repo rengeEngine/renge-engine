@@ -1241,6 +1241,11 @@ pub const MIRROR_BACK: [f32; 2] = [0.1, 0.5]; // cosine between the reflected ra
 pub const MIRROR_LEAST: [f32; 2] = [0.03, 0.06]; // shares of the reflected light a surface shows: none is traced below the first, all counts from the second
 pub const MIRROR_SPREAD: f32 = 0.7; // how wide a rough surface's reflection gets: studs a stud on, times roughness²
 pub const MIRROR_EDGE: f32 = 0.12; // share of the picture over which they fade at its edges
+
+// The picture of the room around the camera that shiny things reflect (renge-engine env_probe.rs).
+pub const PROBE_BLEND: f32 = 2.0; // a new one fades in this fast, 1 / seconds
+pub const PROBE_RETRY: f64 = 1.0; // seconds until it looks for a room again where it found none
+pub const PROBE_AGAIN: f64 = 3.0; // seconds until it is drawn again, for light that settles and a place that changes
 pub const GRID_OPEN_GAIN: f32 = 1.4; // Low: 4-stud voxels count a lamp's own housing and the wall beside it as blocking; 1 / this of a lamp's light in the grid already counts as in the open
 pub const METAL_LOW_SHARE: f32 = 0.35; // Low and Medium have no reflections: metal shows this share of diffuse light instead, so it is as bright as on High (checks/renderer, views 3 and 5)
 

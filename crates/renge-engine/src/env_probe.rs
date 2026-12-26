@@ -9,9 +9,12 @@
 //!  convolves mips 1 and 2 (one face a frame for mip 1, two for mip 2).
 //!  Mips 3+ keep the default indoor cube both slots start with.
 //! * Blend: blend weight climbs by min(0.05 x turn + 0.05 x move, 0.2) +
-//!  0.05 x dt a frame; at 1 the slots swap.
+//!  mech::PROBE_BLEND x dt a frame; at 1 the slots swap.
+//! * Again: a capture is repeated mech::PROBE_AGAIN seconds later, once the
+//!  light has settled, and when the place has changed since it began.
 
 use glam::Vec3;
+use renge_core::mech;
 
 // The probe frame's types and sizes are render's (`env_probe_gpu`): the
 // renderer consumes them, so they cannot point up at this module.
@@ -31,12 +34,9 @@ pub const FENCE: f32 = 1.5;
 pub const GOLDEN: f32 = 2.39996;
 /// FInt Studio: studs the camera moves before a new region pass.
 pub const MOVE_STUDS: f32 = 8.0;
-/// FInt Studio: seconds between passes while the camera is outside the box.
-pub const RETRY_SECONDS: f64 = 5.0;
 /// Blend rates (Studio x FInt Studio).
 pub const BLEND_MOTION: f32 = 0.05;
 pub const BLEND_MOTION_MAX: f32 = 0.2;
-pub const BLEND_PER_SECOND: f32 = 0.01 * 5.0;
 /// Studio: the world-revision check runs every 15th frame.
 pub const REVISION_FRAMES: u64 = 15;
 
@@ -79,7 +79,10 @@ pub struct EnvProbe {
     blending: Option<f32>,
     last_cam: Option<(Vec3, Vec3)>,
     frame: u64,
-    revision: Option<u64>,
+    /// The world revision the last capture began with, and when.
+    captured: (u64, f64),
+    /// Nothing has changed since, but its light may not have settled yet.
+    again: bool,
 }
 
 impl Default for EnvProbe {
@@ -93,7 +96,8 @@ impl Default for EnvProbe {
             blending: None,
             last_cam: None,
             frame: 0,
-            revision: None,
+            captured: (0, 0.0),
+            again: false,
         }
     }
 }
@@ -150,7 +154,7 @@ impl EnvProbe {
             let start = if self.region.count == 0 && self.region.hits.is_empty() {
                 let moved = self.region.last_seed.map_or(f32::MAX, |s| s.distance(cam));
                 let inside = cam.cmpge(self.min).all() && cam.cmple(self.max).all();
-                !(moved < MOVE_STUDS && (now - self.region.last_time < RETRY_SECONDS || inside))
+                !(moved < MOVE_STUDS && (now - self.region.last_time < mech::PROBE_RETRY || inside))
             } else {
                 true
             };
@@ -158,23 +162,22 @@ impl EnvProbe {
                 self.region_step(cam, now, ray);
             }
         }
-        // Studio: a new box starts a capture.
-        if let Some((min, max)) = self.region.ready {
-            if self.tasks.is_empty() && self.blending.is_none() {
+        if self.tasks.is_empty() && self.blending.is_none() {
+            // A new box starts a capture (and makes way for the next one:
+            // the camera may be in another room before this one is shown).
+            if let Some((min, max)) = self.region.ready.take() {
+                self.region.count = 0;
+                self.region.hits.clear();
                 self.min = min;
                 self.max = max;
-                self.tasks.extend(capture_tasks());
-                out.centre = self.centre();
-            }
-        }
-        // Studio: every 15th frame, a newer world revision recaptures.
-        if self.frame % REVISION_FRAMES == 0 {
-            let newer = self.revision.is_some_and(|r| revision > r);
-            if self.revision.is_none() || newer {
-                self.revision = Some(revision);
-            }
-            if newer && self.has_box() && self.tasks.is_empty() && self.blending.is_none() {
-                self.tasks.extend(capture_tasks());
+                self.capture(revision, now);
+                self.again = true;
+            } else if self.frame % REVISION_FRAMES == 0 && self.has_box() && now - self.captured.1 >= mech::PROBE_AGAIN {
+                let changed = revision != self.captured.0;
+                if changed || self.again {
+                    self.capture(revision, now);
+                    self.again = changed;
+                }
             }
         }
         // One task a frame (the queue runner in Studio).
@@ -189,23 +192,23 @@ impl EnvProbe {
             let (pp, pd) = self.last_cam.unwrap_or((cam, cam_dir));
             let turn = cam_dir.dot(pd).min(1.0).acos();
             let motion = (turn * BLEND_MOTION + cam.distance(pp) * BLEND_MOTION).min(BLEND_MOTION_MAX);
-            let t = (t + motion + dt * BLEND_PER_SECOND).min(1.0);
+            let t = (t + motion + dt * mech::PROBE_BLEND).min(1.0);
             if t < 1.0 {
                 self.blending = Some(t);
                 out.blend = t;
             } else {
                 self.blending = None;
                 out.swap = true;
-                // The tracker is released once the blend completes.
-                if self.region.ready.take().is_some() {
-                    self.region.count = 0;
-                    self.region.hits.clear();
-                }
             }
         }
         self.last_cam = Some((cam, cam_dir));
         out.centre = self.centre();
         out
+    }
+
+    fn capture(&mut self, revision: u64, now: f64) {
+        self.tasks.extend(capture_tasks());
+        self.captured = (revision, now);
     }
 
     /// Studio: one ray a call; the call after the last finishes the pass.
@@ -427,5 +430,57 @@ mod tests {
         }
         assert_eq!(tasks, capture_tasks());
         assert!(swapped);
+    }
+
+    /// Two closed rooms, 40 studs wide, 1000 apart.
+    fn two_rooms(o: Vec3, d: Vec3, len: f32) -> Option<f32> {
+        let mid = Vec3::X * if o.x > 500.0 { 1000.0 } else { 0.0 };
+        let t = (0..3)
+            .filter(|&k| d[k].abs() > 1e-6)
+            .map(|k| (20.0 * d[k].signum() - (o - mid)[k]) / d[k])
+            .fold(f32::MAX, f32::min);
+        (t <= len).then_some(t)
+    }
+
+    /// Runs seconds `from..to` at 60 frames a second; when captures began and slots swapped.
+    fn run(p: &mut EnvProbe, cam: Vec3, from: f64, to: f64, revision: impl Fn(f64) -> u64) -> (Vec<f64>, Vec<f64>) {
+        let (mut began, mut swapped) = (Vec::new(), Vec::new());
+        for i in 0..((to - from) * 60.0) as usize {
+            let now = from + i as f64 / 60.0;
+            let f = p.update(cam, Vec3::NEG_Z, 1.0 / 60.0, now, revision(now), &two_rooms);
+            if f.tasks.contains(&Task::Face(0)) { began.push(now); }
+            if f.swap { swapped.push(now); }
+        }
+        (began, swapped)
+    }
+
+    #[test]
+    fn a_room_is_reflected_soon_after_the_camera_comes_into_it() {
+        // Whatever the probe is doing when the camera jumps to the other room:
+        // looking around, drawing, fading, or drawing the first room again.
+        for jump in (1..50).map(|n| n as f64 * 0.1) {
+            let mut p = EnvProbe::default();
+            run(&mut p, Vec3::ZERO, 0.0, jump, |_| 0);
+            let (_, swapped) = run(&mut p, Vec3::X * 1000.0, jump, jump + 5.0, |_| 0);
+            assert!((p.centre().x - 1000.0).abs() < 1.0, "jump at {jump}: still at {}", p.centre());
+            assert!(swapped.iter().any(|t| t - jump > 1.2 && t - jump < 4.0), "jump at {jump}: {swapped:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_during_a_capture_is_drawn_again() {
+        let mut p = EnvProbe::default();
+        // (the first capture begins after 33 frames; the place changes in it)
+        let (began, _) = run(&mut p, Vec3::ZERO, 0.0, 30.0, |t| (t > 0.7) as u64);
+        // The change, once more when the light has settled, then nothing.
+        assert_eq!(began.len(), 3, "{began:?}");
+        assert!(began.windows(2).all(|w| w[1] - w[0] >= mech::PROBE_AGAIN && w[1] - w[0] < mech::PROBE_AGAIN + 0.5), "{began:?}");
+    }
+
+    #[test]
+    fn a_place_that_always_changes_is_not_drawn_all_the_time() {
+        let mut p = EnvProbe::default();
+        let (began, _) = run(&mut p, Vec3::ZERO, 0.0, 30.0, |t| (t * 60.0) as u64);
+        assert!(began.len() as f64 <= 30.0 / mech::PROBE_AGAIN + 1.0, "{began:?}");
     }
 }
