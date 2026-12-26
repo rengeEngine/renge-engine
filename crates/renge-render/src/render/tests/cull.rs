@@ -1141,7 +1141,7 @@ fn a_lamp_lights_the_floor_alike_on_every_shading_detail() {
     for (pos, size) in boxes {
         r.set_item(Ref::new(), vec![part(block.clone(), MeshKind::Block, pos, size)]);
     }
-    let light = LightRaw {
+    let lamp = LightRaw {
         pos_range: [-8.0, 14.0, 0.0, 60.0],
         color: [3.0, 3.0, 3.0, 0.0],
         dir: [0.0, -1.0, 0.0, 0.0],
@@ -1149,6 +1149,9 @@ fn a_lamp_lights_the_floor_alike_on_every_shading_detail() {
         surface_v: [0.0, 0.0, 1.0, 0.0],
         extra: [0.0, 0.0, 1.0, 0.0],
     };
+    // The same lamp as a spot light, aimed at the floor behind the wall.
+    let aim = Vec3::new(44.0, -14.0, 0.0).normalize();
+    let spot = LightRaw { color: [3.0, 3.0, 3.0, 1.0], dir: aim.extend(0.707).to_array(), ..lamp };
     let origin = [-128, -32, -128];
     let prims: Vec<crate::lightgrid::GridPrim> = boxes
         .iter()
@@ -1157,11 +1160,10 @@ fn a_lamp_lights_the_floor_alike_on_every_shading_detail() {
             (crate::lightgrid::Prim { kind: crate::lightgrid::Kind::Block, size, rot, pos, transparency: 0.0 }, None)
         })
         .collect();
-    let mut build = crate::lightgrid::build_grid(origin, &prims, None, true, Vec3::Y, &[light], None);
-    r.upload_lightgrid(crate::lightgrid_gpu::GridUpload::of_build(&rs.device, &mut build));
-
     // The mean brightness of the floor straight below the camera.
-    let mut floor = |x: f32, detail: f32| {
+    let mut floor = |light: LightRaw, x: f32, detail: f32| {
+        let mut build = crate::lightgrid::build_grid(origin, &prims, None, true, Vec3::Y, &[light], None);
+        r.upload_lightgrid(crate::lightgrid_gpu::GridUpload::of_build(&rs.device, &mut build));
         let cam = Vec3::new(x, 12.0, 0.0);
         let view = Mat4::look_to_rh(cam, -Vec3::Y, Vec3::Z);
         let proj = Mat4::perspective_rh(0.5, 16.0 / 9.0, 0.1, 1000.0);
@@ -1199,21 +1201,33 @@ fn a_lamp_lights_the_floor_alike_on_every_shading_detail() {
         let sum: u64 = px.chunks_exact(4).map(|c| c[0] as u64 + c[1] as u64 + c[2] as u64).sum();
         sum as f32 / (px.len() / 4 * 3) as f32
     };
-    let high = floor(-8.0, 2.0);
+    let high = floor(lamp, -8.0, 2.0);
     assert!(high > 40.0, "High: the lamp lights the floor, got {high}");
     for (name, detail) in [("Medium", 1.0), ("Low", 0.0)] {
-        let lit = floor(-8.0, detail);
+        let lit = floor(lamp, -8.0, detail);
         assert!((lit / high - 1.0).abs() < 0.25, "{name} floor {lit}, High {high}");
-        let behind = floor(36.0, detail);
-        assert!(behind < high * 0.1, "{name} floor behind the wall {behind}, High in front {high}");
+        for (kind, light) in [("lamp", lamp), ("spot light", spot)] {
+            let behind = floor(light, 36.0, detail);
+            assert!(behind < high * 0.1, "{name} {kind}: floor behind the wall {behind}, High in front {high}");
+        }
     }
 }
 
 /// Shader constants that say "mech::NAME" match that value.
 #[test]
-fn low_lamp_constants_match_mech() {
+fn lamp_constants_match_mech() {
     let shader = crate::shaders::SCENE;
-    for (name, value) in [("METAL_LOW_SHARE", renge_core::mech::METAL_LOW_SHARE), ("GRID_OPEN_GAIN", renge_core::mech::GRID_OPEN_GAIN)] {
+    use renge_core::mech;
+    for (name, value) in [
+        ("METAL_LOW_SHARE", mech::METAL_LOW_SHARE),
+        ("GRID_OPEN_GAIN", mech::GRID_OPEN_GAIN),
+        ("LAMP_NEAR_GAIN", mech::LAMP_NEAR_GAIN),
+        ("GRID_CONE_WIDEN", mech::GRID_CONE_WIDEN),
+        ("GRID_CONE_BLUR", mech::GRID_CONE_BLUR),
+        ("GRID_CONE_LEAST", mech::GRID_CONE_LEAST),
+        ("LAMP_NEAR", mech::LAMP_NEAR),
+        ("LAMP_NEAR_SHARE", mech::LAMP_NEAR_SHARE),
+    ] {
         let line = format!("const {name}: f32 = {value:?};");
         assert!(shader.contains(&line), "shaders/scene lacks `{line}`");
     }

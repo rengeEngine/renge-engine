@@ -41,7 +41,7 @@ and `crates/renge-engine/src/stubs.rs` answers with them.
 | Playing over a network | Loose parts near a player are simulated by that player; how that changes when the loaded area does is untested. Replaying physics uses other objects' present positions |
 | Gamepads | Whether every pad is noticed on Mac and Windows is untested |
 | Device Simulator | Scripts can only ask for the current device (`GetDeviceAsync`), not list or change them. No simulated slow network or slow computer |
-| Lamps | Realistic lamps are too weak within a few studs, and soft spot lights end too hard at the edge of their cone |
+| Lamps | With `LightingStyle` Soft, a spot light narrower than about 40 degrees still looks a little square and wider than it is: its light is kept in cells of 4 studs |
 
 What is missing in the picture as a whole is in [RENDERER-PLAN.md](RENDERER-PLAN.md).
 

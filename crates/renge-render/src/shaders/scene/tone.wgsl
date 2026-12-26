@@ -2,9 +2,13 @@
 
 // Local lights (fitted to Studio, RMS ~3 levels): full strength out to
 // LIGHT_FADE_START x Range, then x = d - 0.7 Range fades as
-// 110 / (110 + x^2) times a smoothstep window to 0 at Range.
+// 110 / (110 + x^2) times a smoothstep window to 0 at Range. On top of that
+// they are stronger within a few studs (mech::LAMP_NEAR), as real lamps are.
 const LIGHT_FADE_START: f32 = 0.71; // Studio light record: inner = 0.71 × Range (mech::LIGHT_INNER)
 const LIGHT_FALLOFF_K: f32 = 110.0;
+const LAMP_NEAR_GAIN: f32 = 3.0; // mech::LAMP_NEAR_GAIN
+const LAMP_NEAR: f32 = 3.0; // mech::LAMP_NEAR
+const LAMP_NEAR_SHARE: f32 = 0.25; // mech::LAMP_NEAR_SHARE
 const GRID_FALLOFF_K: f32 = 21.6; // the light grid's own: 1.35 voxels² of 16 studs² (lightgrid.rs light_field)
 
 /// ImageProcessFXCompositionLinearFS consumes linear scene values and emits
@@ -26,9 +30,13 @@ fn env_brdf(rough: f32, nv: f32) -> vec2<f32> {
     return vec2<f32>(-1.04, 1.04) * a004 + q.zw;
 }
 
-/// Distance falloff of a local light at distance `d` with range `r`.
+/// Distance falloff of a local light at distance `d` with range `r`:
+/// stronger within a few studs, gone from that by Range (bounce.wgsl has the same).
 fn light_falloff(d: f32, r: f32) -> f32 {
-    return light_falloff_k(d, r, LIGHT_FALLOFF_K);
+    let h = min(LAMP_NEAR, LAMP_NEAR_SHARE * r);
+    let left = max(1.0 - d / r, 0.0);
+    let near = LAMP_NEAR_GAIN * left * left * h * h / (h * h + d * d);
+    return light_falloff_k(d, r, LIGHT_FALLOFF_K) * (1.0 + near);
 }
 fn light_falloff_k(d: f32, r: f32, falloff: f32) -> f32 {
     let start = LIGHT_FADE_START * r;

@@ -1739,6 +1739,17 @@ fn shadow_weight(cell: i32, source: i32, pos: f32, chunk: i32) -> f32 {
     if cell == source { 0.0 } else { (cell as f32 - pos).powi(2) }
 }
 
+/// A spot light's cone in the grid, `voxels` from the light and `cosine` off
+/// its axis: widened by about what a voxel covers from there, since a narrower
+/// one would fall between voxels and show as a dim square, and fading to
+/// nothing without an edge. Never lights what is behind the lamp
+/// (shaders/scene grid_cone has the same).
+fn grid_cone(cosine: f32, cos_cut: f32, voxels: f32) -> f32 {
+    let wide = (cos_cut - mech::GRID_CONE_WIDEN / (voxels * voxels).max(1e-6)).max(cos_cut.min(0.0));
+    let t = ((cosine - wide) / (1.0 - wide).max(1e-6)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Light `l`'s unfiltered weight over its box `(a, b)` (box order: X
 /// fastest, then Z, then Y): energy × visibility, which its colour
 /// multiplies into the radiance. Everything but the colour (brightness)
@@ -1820,7 +1831,11 @@ fn light_field(
                     if l.color[3] > 1.5 && l.dir[3] >= 0.9999 {
                         energy *= if cosine >= 0.999 { 1.0 } else { 0.0 };
                     } else {
-                        energy *= ((cosine - l.dir[3]) / (1.0 - l.dir[3]).max(1e-6)).clamp(0.0, 1.0);
+                        energy *= if l.color[3] > 1.5 {
+                            ((cosine - l.dir[3]) / (1.0 - l.dir[3]).max(1e-6)).clamp(0.0, 1.0)
+                        } else {
+                            grid_cone(cosine, l.dir[3], distance)
+                        };
                     }
                 }
                 field[si(p)] = energy * visibility;
@@ -2378,7 +2393,11 @@ mod local_tests {
                     let mut energy = (1.0 - (3.0 - 2.0 * t) * t * t) * 1.35 / (shifted * shifted + 1.35);
                     if l.color[3] > 0.5 {
                         let cosine = d.dot(dir) / distance.max(1e-6);
-                        energy *= ((cosine - l.dir[3]) / (1.0 - l.dir[3]).max(1e-6)).clamp(0.0, 1.0);
+                        energy *= if l.color[3] > 1.5 {
+                            ((cosine - l.dir[3]) / (1.0 - l.dir[3]).max(1e-6)).clamp(0.0, 1.0)
+                        } else {
+                            grid_cone(cosine, l.dir[3], distance)
+                        };
                     }
                     let c = color * (energy * visibility);
                     if remove {
@@ -2650,6 +2669,24 @@ mod local_tests {
             "Angle=0 SurfaceLight must illuminate directly ahead of its emitting face"
         );
         assert_eq!(decode(&collimated, [2, 4, 4]), 0.0);
+    }
+
+    #[test]
+    fn a_narrow_spot_in_the_grid_is_round_and_not_lost() {
+        let occ = Occupancy { origin: [0; 3], planes: std::array::from_fn(|_| vec![0; 16 * 16 * 16]) };
+        let mut l = light(36.0);
+        l.color = [2.0, 2.0, 2.0, 1.0];
+        l.dir = [1.0, 0.0, 0.0, 15f32.to_radians().cos()];
+        let lit = local_lights_dims(&occ, &[l], [16; 3]);
+        let at = |p| decode(&lit, p);
+        // Four voxels out, on the axis, beside it and at the corner.
+        let (mid, side, corner) = (at([8, 4, 4]), at([8, 6, 4]), at([8, 6, 6]));
+        assert!(mid > 0.3, "{mid}");
+        assert!(corner < side * 0.6, "side {side}, corner {corner}: a square");
+        assert_eq!(at([1, 4, 4]), 0.0, "behind the lamp");
+        // It fades to nothing: next to its edge there is hardly any light left.
+        assert!(grid_cone(0.72, 0.707, 1000.0) < 0.02);
+        assert_eq!(grid_cone(0.70, 0.707, 1000.0), 0.0);
     }
 
     #[test]

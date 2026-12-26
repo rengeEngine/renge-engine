@@ -166,7 +166,10 @@ fn falloff(d: f32, r: f32) -> f32 {
     let start = LIGHT_FADE_START * r;
     let x = clamp(d, start, r) - start;
     let t = x / max(r - start, 1e-4);
-    return (2.0 * t * t * t - 3.0 * t * t + 1.0) * 110.0 / (110.0 + x * x);
+    let h = min(LAMP_NEAR, LAMP_NEAR_SHARE * r);
+    let left = max(1.0 - d / r, 0.0);
+    let near = LAMP_NEAR_GAIN * left * left * h * h / (h * h + d * d);
+    return (2.0 * t * t * t - 3.0 * t * t + 1.0) * 110.0 / (110.0 + x * x) * (1.0 + near);
 }
 
 /// A lamp's light at `world` facing `n`, walls not asked (shaders/scene local_light).

@@ -111,6 +111,21 @@ fn local_grid_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return v.rgb * (v.a * 120.0);
 }
 
+const GRID_CONE_WIDEN: f32 = 0.5; // mech::GRID_CONE_WIDEN
+const GRID_CONE_BLUR: f32 = 0.83; // mech::GRID_CONE_BLUR
+const GRID_CONE_LEAST: f32 = 0.3; // mech::GRID_CONE_LEAST
+/// A spot light's cone as read from the light grid with nothing in the way,
+/// `d` studs from the light: widened as lightgrid.rs grid_cone, then less in
+/// the middle by what the grid's filter takes, or the middle of a beam would
+/// count as blocked and show a dark hole.
+fn grid_cone(c: f32, cos_cut: f32, d: f32) -> f32 {
+    let voxel = 16.0 / max(d * d, 1e-4);
+    let wide = max(cos_cut - GRID_CONE_WIDEN * voxel, min(cos_cut, 0.0));
+    let span = max(1.0 - wide, 1e-6);
+    let t = clamp((c - wide) / span, 0.0, 1.0);
+    let u = max(t - GRID_CONE_BLUR * voxel / span, 0.0);
+    return max(u * u * (3.0 - 2.0 * u), GRID_CONE_LEAST * t * t * (3.0 - 2.0 * t));
+}
 const GRID_OPEN_GAIN: f32 = 1.4; // mech::GRID_OPEN_GAIN
 /// The lamps' light on a surface for the low shading tiers: how each lamp
 /// strikes the surface is worked out here, as on High, and the light grid
@@ -150,7 +165,7 @@ fn grid_lamps(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
             if (color.w > 0.5) {
                 let axis = lights[i].dir;
                 let c = -vec2<f32>(dot(to_at, axis.xyz), dot(to, axis.xyz)) * inv;
-                cone = clamp((c - axis.w) / max(1.0 - axis.w, 1e-3), vec2<f32>(0.0), vec2<f32>(1.0));
+                cone = vec2<f32>(grid_cone(c.x, axis.w, d.x), clamp((c.y - axis.w) / max(1.0 - axis.w, 1e-3), 0.0, 1.0));
             }
             if (d2.x < reach) {
                 open += (color.r + color.g + color.b) * light_falloff_k(d.x, place.w, GRID_FALLOFF_K) * cone.x;
@@ -178,6 +193,8 @@ fn grid_lamp_energy(l: Light, at: vec3<f32>) -> f32 {
         let c = dot(-to / max(d, 1e-4), l.dir.xyz);
         if (l.color.w > 1.5 && l.dir.w >= 0.9999) {
             k *= step(0.999, c);
+        } else if (l.color.w < 1.5) {
+            k *= grid_cone(c, l.dir.w, d);
         } else {
             k *= clamp((c - l.dir.w) / max(1.0 - l.dir.w, 1e-3), 0.0, 1.0);
         }

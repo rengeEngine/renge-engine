@@ -618,8 +618,8 @@ pub struct Bounce {
 
 fn shader() -> String {
     format!(
-        "const NX: i32 = {};\nconst NY: i32 = {};\nconst NZ: i32 = {};\nconst RAYS: u32 = {}u;\nconst LATTICE: i32 = {};\nconst ROUNDS: u32 = {}u;\nconst BELOW: f32 = {:?};\nconst RETURN: f32 = {:?};\nconst MOST: f32 = {:?};\nconst OUT: f32 = {:?};\nconst LIGHT_FADE_START: f32 = {:?};\nconst NEON: f32 = {:?};\n{}",
-        N[0], N[1], N[2], mech::BOUNCE_RAYS, mech::BOUNCE_LATTICE, mech::BOUNCE_ROUNDS - 1, mech::BOUNCE_BELOW, mech::BOUNCE_RETURN, mech::BOUNCE_MOST, mech::BOUNCE_OUT[1], mech::LIGHT_INNER, NEON, include_str!("bounce.wgsl")
+        "const NX: i32 = {};\nconst NY: i32 = {};\nconst NZ: i32 = {};\nconst RAYS: u32 = {}u;\nconst LATTICE: i32 = {};\nconst ROUNDS: u32 = {}u;\nconst BELOW: f32 = {:?};\nconst RETURN: f32 = {:?};\nconst MOST: f32 = {:?};\nconst OUT: f32 = {:?};\nconst LIGHT_FADE_START: f32 = {:?};\nconst LAMP_NEAR_GAIN: f32 = {:?};\nconst LAMP_NEAR: f32 = {:?};\nconst LAMP_NEAR_SHARE: f32 = {:?};\nconst NEON: f32 = {:?};\n{}",
+        N[0], N[1], N[2], mech::BOUNCE_RAYS, mech::BOUNCE_LATTICE, mech::BOUNCE_ROUNDS - 1, mech::BOUNCE_BELOW, mech::BOUNCE_RETURN, mech::BOUNCE_MOST, mech::BOUNCE_OUT[1], mech::LIGHT_INNER, mech::LAMP_NEAR_GAIN, mech::LAMP_NEAR, mech::LAMP_NEAR_SHARE, NEON, include_str!("bounce.wgsl")
     )
 }
 

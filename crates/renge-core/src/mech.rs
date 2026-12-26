@@ -1262,6 +1262,12 @@ pub const SHADOW_SOFTNESS_BLUR: [f32; 2] = [1.71, 0.05]; // the blur's reach in 
 pub const SUN_SHADOW_ATLAS: [u32; 2] = [3200, 2048]; // renge's atlas for the four tiles (Studio shares a 4096 × 7680 one with the local lights)
 pub const SUN_CASCADE_ORIGINS: [[u32; 2]; 4] = [[2816, 1024], [2048, 1024], [2048, 0], [0, 0]]; // each tile's corner in that atlas
 pub const SUN_DIST: f32 = 580.0; // Globals.sunDist: the sun's map hands off to the voxel sun from here, over 1 / HYBRID_LERP_SLOPE studs
+pub const LAMP_NEAR_GAIN: f32 = 3.0; // Realistic lamps: right at the lamp its light is 1 + this times as strong as further out, so what is close to it stands out
+pub const LAMP_NEAR: f32 = 3.0; // studs from the lamp where half of that is left
+pub const LAMP_NEAR_SHARE: f32 = 0.25; // but no more than this share of its Range, so small lamps keep a bright spot too
+pub const GRID_CONE_WIDEN: f32 = 0.5; // light grid: a spot light's 1 - cos(Angle / 2) grows by this / voxels from the lamp²: a voxel seen from there, added as squares are
+pub const GRID_CONE_BLUR: f32 = 0.83; // Low: how far the grid's filter spreads a spot light, voxels² an axis (3 voxels wide, then read between voxels)
+pub const GRID_CONE_LEAST: f32 = 0.3; // Low: but at least this share of the cone counts, so a wall right in front of a spot light still darkens what is behind it
 pub const LIGHT_INNER: f32 = 0.71; // light record m1 = Range × 1000 + this: full brightness to this × Range (all lights read)
 
 // Part materials, from Studio's own code and memory (2026-11-05;

@@ -56,6 +56,14 @@ compare frames right after each other: views 5 and 6 with
 `performance`. Look at full size at the runners' outlines, the floor where they
 just were, the edges of the glass pane, the ball's shadow and thin bars.
 
+## Lamps
+
+[lamps.luau](lamps.luau) puts point lamps 1, 2, 4 and 8 studs from a gray wall, and under them spot lights
+at 30, 60, 90 and 120 degrees. The nearer a lamp is, the brighter the spot in its middle has to be, and
+every spot light is brightest in the middle and fades to nothing without an edge, on Low too. Start it at 7
+seconds and take the picture at 14. For Soft, build the scenes with `"LightingStyle": "Soft"` and
+`"Technology": "Voxel"`.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and
