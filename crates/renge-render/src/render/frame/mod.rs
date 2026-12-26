@@ -294,6 +294,8 @@ impl Renderer {
         };
         globals.params[0] = globals.params[0].min(max_lights as f32);
         globals.bounce = self.bounce.as_ref().map_or([[0.0; 4]; crate::bounce::GRIDS], |b| b.globals());
+        let cam = Vec3::from_slice(&globals.cam_pos[..3]);
+        globals.bounce_eye = self.bounce.as_ref().map_or(cam, |b| b.eye(cam)).extend(0.0).to_array();
         if let Some(m) = self.mirror.as_ref().filter(|_| !self.motion.away) {
             (globals.mirror_vp, globals.mirror) = m.globals(self.last_cam_pos);
         }

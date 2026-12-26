@@ -97,8 +97,14 @@ fn bounce_in(grid: vec4<f32>, layer: f32, world: vec3<f32>, flat_n: vec3<f32>, n
     // is between a surface and the eye is always open.
     tap = vec4<f32>(tap.rgb / max(tap.w, 1e-3) * share, share);
     let eye = normalize(g.cam_pos.xyz - world) + flat_n * 0.5;
-    for (var far = 1.0; far < 4.0 && tap.w < 0.99; far += 1.25) {
-        let other = bounce_tap(at + eye * far, layer, n);
+    // But along a wall that way stays in the wall's cells: so first to the
+    // room's side of them, no further than a place that is in the open there.
+    // (not `bounce_eye / grid.w - at`: Apple's compiler crashes on that)
+    let open = (g.bounce_eye.xyz - world) / grid.w;
+    for (var i = 1.0; i < 6.0 && tap.w < 0.99; i += 1.0) {
+        let far = vec3<f32>(i * BOUNCE_ASIDE);
+        let way = select(eye * (i * 1.25 - 2.75), clamp(open, -far, far), i < 2.5);
+        let other = bounce_tap(at + way, layer, n);
         let more = bounce_share(other.w) * (1.0 - tap.w);
         tap += vec4<f32>(other.rgb / max(other.w, 1e-3) * more, more);
     }

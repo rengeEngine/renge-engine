@@ -455,6 +455,7 @@ pub const BOUNCE_REFRESH_S: f32 = 0.25; // the level is read again at most this 
 pub const BOUNCE_RAYS: u32 = 64; // rays from a cell each time; eight times round they all go other ways
 pub const BOUNCE_LATTICE: i32 = 4; // in open air every fourth cell is traced, the others take the light of those around
 pub const BOUNCE_OFFSET: f32 = 0.6; // cells out along the normal a surface reads the light: over half, so never from behind it
+pub const BOUNCE_ASIDE: f32 = 0.75; // cells, once and twice, toward the camera's room where a surface lies in a wall's cell: a wall fills whole cells, and the ceiling along it was a black strip
 pub const BOUNCE_ROUNDS: u32 = 12; // rounds of rays a cell's light is the average of
 pub const BOUNCE_SETTLE: u32 = 20; // times every cell is traced after the last change; then nothing is until the next
 pub const BOUNCE_BUDGET: [u32; 3] = [512, 1024, 2048]; // cells traced a 60th of a second: the setting Low, Medium, High

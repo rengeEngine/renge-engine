@@ -57,7 +57,7 @@ pub enum Shape {
 pub struct Gathered {
     pub grid: usize,
     pub first: [i32; 3],
-    pub solids: Vec<Solid>,
+    pub solids: Arc<Vec<Solid>>,
     pub terrain: Option<Arc<Voxels>>,
     pub terrain_color: Vec<Vec3>,
     /// The copy before this one.
@@ -80,6 +80,29 @@ pub struct Level {
     pub recolored: Vec<std::ops::Range<usize>>,
     /// The corner of the grid whose light is still good (that of `was`).
     pub was_first: Option<[i32; 3]>,
+    /// What it was copied from.
+    pub solids: Arc<Vec<Solid>>,
+}
+
+impl Solid {
+    /// Whether it stands between two points; not if the first is inside it.
+    fn between(&self, a: Vec3, b: Vec3) -> bool {
+        let turn = self.rot.transpose();
+        let half = self.half.max(Vec3::splat(1e-3));
+        let (o, d) = (turn * (a - self.pos) / half, turn * (b - a) / half);
+        if o.abs().max_element() < 1.0 && !matches!(self.shape, Shape::Mesh(_)) {
+            return false;
+        }
+        let d = Vec3::from_array(d.to_array().map(|v| if v.abs() < 1e-6 { 1e-6 } else { v }));
+        let (s, t) = ((-Vec3::ONE - o) / d, (Vec3::ONE - o) / d);
+        if s.min(t).max_element().max(0.0) > s.max(t).min_element().min(1.0) {
+            return false;
+        }
+        match &self.shape {
+            Shape::Mesh(tris) => renge_core::assets::ray_triangles_normal(o * 0.5, d * 0.5, tris).is_some_and(|(t, _)| t <= 1.0),
+            Shape::Kind(_) => true,
+        }
+    }
 }
 
 fn wrap(c: [i32; 3]) -> [usize; 3] {
@@ -297,7 +320,7 @@ pub fn build(g: &Gathered) -> Option<Level> {
     if let Some(t) = &g.terrain {
         f.terrain(t, &g.terrain_color, size);
     }
-    for s in &g.solids {
+    for s in g.solids.iter() {
         f.solid(s, size);
     }
     let was = g.was.as_deref();
@@ -311,7 +334,7 @@ pub fn build(g: &Gathered) -> Option<Level> {
     let step = N[0] * 32;
     let recolored = (0..CELLS).step_by(step).map(|i| i..i + step)
         .filter(|r| was.is_none_or(|w| w.colors[r.clone()] != f.colors[r.clone()])).collect();
-    let level = Level { grid: g.grid, first: g.first, bricks: f.bricks, colors: f.colors, recolored, list: Vec::new(), fresh: 0, was_first: was.map(|w| w.first) };
+    let level = Level { grid: g.grid, first: g.first, bricks: f.bricks, colors: f.colors, recolored, list: Vec::new(), fresh: 0, was_first: was.map(|w| w.first), solids: g.solids.clone() };
     let row = |y: i32, z: i32| -> [bool; 130] {
         let mut out = [false; 130];
         for x in 0..N[0] as i32 {
@@ -861,6 +884,39 @@ impl Bounce {
         })
     }
 
+    /// A place in the open in the camera's room: the camera's own, unless that
+    /// lies in a cell a wall fills. The shader can't tell which side of the
+    /// wall it is on then, but the walls themselves are known here.
+    pub fn eye(&self, cam: Vec3) -> Vec3 {
+        let cell = |g: usize, p: Vec3| (p / mech::BOUNCE_CELL[g]).floor().as_ivec3().to_array();
+        let solid = |g: usize, p: Vec3| self.levels[g].as_ref().is_some_and(|l| l.solid(cell(g, p)));
+        let Some(l) = self.levels[0].as_ref().or(self.levels[1].as_ref()) else { return cam };
+        if !solid(0, cam) && !solid(1, cam) {
+            return cam;
+        }
+        let reach = mech::BOUNCE_CELL[1] * 5.0;
+        let near: Vec<&Solid> = l.solids.iter().filter(|s| (s.pos - cam).length() < s.half.length() + reach).collect();
+        // (the far grid's cells first: what is open there mostly is in the near one)
+        for g in [1, 0] {
+            if self.levels[g].is_none() || (g == 0 && !solid(0, cam)) {
+                continue;
+            }
+            let c = cell(g, cam);
+            let mut places = Vec::new();
+            each([-2, -1, -2], [2, 1, 2], |o| {
+                let p = (Vec3::from_array(std::array::from_fn(|a| (c[a] + o[a]) as f32)) + Vec3::splat(0.5)) * mech::BOUNCE_CELL[g];
+                if !solid(0, p) && !solid(1, p) || g == 0 && !solid(0, p) {
+                    places.push(p);
+                }
+            });
+            places.sort_by(|a, b| (*a - cam).length_squared().total_cmp(&(*b - cam).length_squared()));
+            if let Some(p) = places.into_iter().find(|p| !near.iter().any(|s| s.between(cam, *p))) {
+                return p;
+            }
+        }
+        cam
+    }
+
     /// The next cells of those in view, `most` at once.
     fn take_seen(&mut self, gl: &Globals, most: usize, out: &mut Vec<u32>) {
         let Some(level) = &self.levels[0] else { return };
@@ -1031,7 +1087,7 @@ mod tests {
     }
 
     fn level(solids: Vec<Solid>, was: Option<Arc<Level>>) -> Option<Level> {
-        build(&Gathered { grid: 0, first: [-64, -24, -64], solids, terrain: None, terrain_color: Vec::new(), was })
+        build(&Gathered { grid: 0, first: [-64, -24, -64], solids: Arc::new(solids), terrain: None, terrain_color: Vec::new(), was })
     }
 
     /// Whether open cells that touch by a side, an edge or a corner lead from
@@ -1096,7 +1152,7 @@ mod tests {
         let b = first_for(Some(a), 0, Vec3::new(17.0, 0.0, 0.0));
         assert_eq!(b, [-56, -24, -64]);
         let floor = wall(Vec3::new(0.0, -3.0, 0.0), Vec3::new(900.0, 2.0, 900.0), 0.0);
-        let at = |first, was| build(&Gathered { grid: 0, first, solids: vec![floor.clone()], terrain: None, terrain_color: Vec::new(), was }).unwrap();
+        let at = |first, was| build(&Gathered { grid: 0, first, solids: Arc::new(vec![floor.clone()]), terrain: None, terrain_color: Vec::new(), was }).unwrap();
         let l = at(b, Some(Arc::new(at(a, None))));
         assert_eq!(l.was_first, Some(a));
         assert!(l.fresh * 10 < l.list.len(), "only the new edge: {} of {}", l.fresh, l.list.len());
@@ -1245,6 +1301,122 @@ mod tests {
         settle(&mut b);
         let after = light(&device, &queue, &b, [5, 2, 0]);
         assert!(after.iter().zip(&bright).all(|(a, b)| a[0] < b[0] * 0.02 + 1e-3), "dark again: {after:?}, was {bright:?}");
+    }
+
+    /// What the scene's shader reads (`bounce_in` of shaders/scene/surroundings.wgsl)
+    /// at points of a ceiling, each seen from its own eye.
+    fn on_a_ceiling(device: &wgpu::Device, queue: &wgpu::Queue, b: &Bounce, seen: &[(Vec3, Vec3)]) -> Vec<[f32; 4]> {
+        use wgpu::util::DeviceExt;
+        let scene = include_str!("shaders/scene/surroundings.wgsl");
+        let from = scene.find("/// The bounced light around").unwrap();
+        let reads = &scene[from..from + scene[from..].find("//#endif").unwrap()];
+        let source = format!(
+            "const BOUNCE_CELLS: vec3<i32> = vec3<i32>({}, {}, {});\nconst BOUNCE_OFFSET: f32 = {:?};\nconst BOUNCE_EDGE: f32 = {:?};\nconst BOUNCE_ASIDE: f32 = {:?};
+struct Eye {{ cam_pos: vec4<f32>, bounce_eye: vec4<f32> }};
+var<private> g: Eye;
+@group(0) @binding(0) var bounce_tex: texture_3d<f32>;
+@group(0) @binding(1) var low_material_sampler: sampler;
+@group(0) @binding(2) var<storage, read_write> points: array<array<vec4<f32>, 3>>;
+{reads}
+@compute @workgroup_size(1)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {{
+    g = Eye(points[id.x][1], points[id.x][2]);
+    let down = vec3<f32>(0.0, -1.0, 0.0);
+    points[id.x][0] = bounce_in(vec4<f32>(-64.0, -24.0, -64.0, {:?}), 0.0, points[id.x][0].xyz, down, down);
+}}",
+            N[0], N[1], N[2], mech::BOUNCE_OFFSET, mech::BOUNCE_EDGE, mech::BOUNCE_ASIDE, mech::BOUNCE_CELL[0]
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: Default::default(), cache: None,
+        });
+        let data: Vec<[f32; 4]> = seen.iter().flat_map(|(p, eye)| [*p, *eye, b.eye(*eye)].map(|v| v.extend(1.0).to_array())).collect();
+        let points = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None, contents: bytemuck::cast_slice(&data), usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+        });
+        let out = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None, size: points.size(), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default()
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&b.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: points.as_entire_binding() },
+            ],
+        });
+        let mut e = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = e.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(seen.len() as u32, 1, 1);
+        }
+        e.copy_buffer_to_buffer(&points, 0, &out, 0, points.size());
+        queue.submit([e.finish()]);
+        out.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let bytes = out.slice(..).get_mapped_range().unwrap().to_vec();
+        bytemuck::pod_collect_to_vec::<u8, [f32; 4]>(&bytes).into_iter().step_by(3).collect()
+    }
+
+    /// Two long corridors with a wall between them, a row of lamps in one. A
+    /// wall fills whole cells, so the ceiling beside it can lie in one: it was
+    /// a black strip, seen along the corridor or from close to the wall.
+    #[test]
+    fn a_ceiling_is_lit_up_to_the_wall_wherever_that_stands() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default())) else {
+            eprintln!("no GPU adapter here: skipped");
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        for shift in [0.0f32, 0.3, 0.5, 0.8, 1.0, 1.5, 1.8] {
+            let mut solids = Vec::new();
+            for y in [0.0, 12.0] {
+                solids.push(wall(Vec3::new(shift, y, 0.0), Vec3::new(41.0, 1.0, 101.0), 0.0));
+            }
+            for x in [-20.0, 0.0, 20.0] {
+                solids.push(wall(Vec3::new(shift + x, 6.0, 0.0), Vec3::new(1.0, 12.0, 101.0), 0.0));
+            }
+            for z in [-50.0, 50.0] {
+                solids.push(wall(Vec3::new(shift, 6.0, z), Vec3::new(41.0, 12.0, 1.0), 0.0));
+            }
+            let mut b = Bounce::new(&device, Ask::High);
+            b.set_level(&queue, Arc::new(level(solids, None).unwrap()));
+            let lamps: Vec<LightRaw> = [-40.0, -20.0, 0.0, 20.0, 40.0].iter()
+                .map(|z| LightRaw { pos_range: [shift + 10.0, 8.0, *z, 40.0], color: [2.0, 2.0, 2.0, 0.0], extra: [0.0, 0.0, 1.0, -1.0], ..bytemuck::Zeroable::zeroed() })
+                .collect();
+            b.set_sources(&queue, Vec3::ZERO, &lamps, &[]);
+            let gl: Globals = bytemuck::Zeroable::zeroed();
+            let mut frames = 0;
+            while frames < 40 || b.busy() {
+                let mut e = device.create_command_encoder(&Default::default());
+                b.encode(&queue, &mut e, &gl);
+                queue.submit([e.finish()]);
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                frames += 1;
+                assert!(frames < 20_000, "it never settles");
+            }
+            // From the wall's own side out into each corridor, from its middle and beside the wall.
+            for (side, lit) in [(1.0f32, true), (-1.0, false)] {
+                for eye in [10.0, 1.7, 0.9] {
+                    let ats = [0.55, 0.7, 0.9, 1.1, 1.4, 1.8, 2.5, 4.0, 10.0];
+                    let seen = ats.map(|x| (Vec3::new(shift + side * x, 11.5, -20.0), Vec3::new(shift + side * eye, 6.0, 40.0)));
+                    let got = on_a_ceiling(&device, &queue, &b, &seen);
+                    for (x, v) in ats.iter().zip(&got) {
+                        let found = v[0] * v[3];
+                        let what = format!("wall at {shift}, {x} studs off it, eye {eye}, lit {lit}: {v:?}");
+                        if lit { assert!(found > got[8][0] * 0.4, "{what}") } else { assert!(found < 1e-2, "{what}") }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ impl Renderer {
                     pg.view_proj = (reverse.as_dmat4() * view_rel.as_dmat4()).as_mat4().to_cols_array_2d();
                     pg.inv_view_proj = (ordinary.as_dmat4() * view_rel.as_dmat4()).inverse().as_mat4().to_cols_array_2d();
                     pg.cam_pos = [centre.x, centre.y, centre.z, globals.cam_pos[3]];
+                    pg.bounce_eye = self.bounce.as_ref().map_or(centre, |b| b.eye(centre)).extend(0.0).to_array();
                     pg.env_spec[3] = 0.0;
                     pg.mirror = [0.0; 4];
                     pg.fog_color = frame.globals.fog_color;

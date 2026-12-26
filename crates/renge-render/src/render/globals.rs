@@ -79,6 +79,8 @@ pub struct Globals {
     pub moon_disc_color: [f32; 4],
     /// Light that bounces (bounce.rs): xyz each grid's first cell, w studs per cell (0 = none).
     pub bounce: [[f32; 4]; crate::bounce::GRIDS],
+    /// xyz: a place in the open in the camera's room (bounce.rs eye).
+    pub bounce_eye: [f32; 4],
     /// Reflections of the last frame (mirror.rs): from this camera to where a
     /// point was in it; x on, y its pixels a stud a stud away, z its last mip.
     pub mirror_vp: [[f32; 4]; 4],

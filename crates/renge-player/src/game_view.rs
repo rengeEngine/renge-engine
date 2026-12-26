@@ -5720,7 +5720,7 @@ impl Game {
                 }).collect()
             });
             let was = prev.and(b.level(grid).cloned());
-            let gathered = bounce::Gathered { grid, first, solids, terrain: terrain.map(|t| t.1), terrain_color, was };
+            let gathered = bounce::Gathered { grid, first, solids: std::sync::Arc::new(solids), terrain: terrain.map(|t| t.1), terrain_color, was };
             let (tx, rx) = std::sync::mpsc::channel();
             let _ = renge_core::task::spawn_named("lightgrid-build", move || {
                 let _ = tx.send(bounce::build(&gathered));
