@@ -22,6 +22,7 @@ struct Drive {
     desc: Desc,
     joints: Vec<rp::ImpulseJointHandle>,
     motors: Vec<Motor>,
+    stops: Vec<Stop>,
     /// A winch's length now, and the tick before.
     reel: Option<(f32, f32)>,
     /// `RotateP`: the angle it is at on its way to the target.
@@ -40,6 +41,16 @@ struct Motor {
     max_force: f32,
     /// The velocity last given to rapier.
     set: Option<f32>,
+}
+
+/// The ends of an axis that something bounces off.
+#[derive(Clone, Copy)]
+struct Stop {
+    joint: usize,
+    axis: Axis,
+    range: [f32; 2],
+    /// The share of its speed it comes back with.
+    keeps: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -264,6 +275,41 @@ fn build(d: &Desc, ends: (&At, &At)) -> (Vec<rp::GenericJoint>, Vec<Motor>) {
     (joints.into_iter().map(|j| j.build().into()).collect(), motors)
 }
 
+/// What a description's limits bounce, on the axes that have two ends.
+fn stops(d: &Desc) -> Vec<Stop> {
+    let turn = |joint, lower: f32, upper: f32, e| (joint, Axis::AngX, ordered(lower.to_radians(), upper.to_radians()), e);
+    let mut out = Vec::new();
+    match &d.class {
+        Class::Hinge { lower, upper, restitution, limits: true, .. } => out.push(turn(0, *lower, *upper, *restitution)),
+        Class::BallSocket { twist_lower, twist_upper, restitution, limits: true, twist_limits: true, .. } => out.push(turn(0, *twist_lower, *twist_upper, *restitution)),
+        Class::Sliding { variant, lower, upper, restitution, limits, ang, .. } => {
+            if *limits {
+                out.push((0, Axis::LinX, ordered(*lower, *upper), *restitution));
+            }
+            if let (1, Some(g)) = (*variant, ang.as_ref().filter(|g| g.limits)) {
+                out.push(turn(1, g.lower, g.upper, g.restitution));
+            }
+        }
+        _ => {}
+    }
+    out.retain(|&(_, axis, [lo, hi], e)| e > 0.0 && (axis == Axis::LinX || hi - lo < 2.0 * PI));
+    out.into_iter().map(|(joint, axis, range, e)| Stop { joint, axis, range, keeps: e.min(1.0) }).collect()
+}
+
+/// Where B is along or about a joint's X axis, and how fast it moves there.
+fn along(world: &rp::PhysicsWorld, d: &Desc, joint: usize, axis: Axis) -> (f32, f32) {
+    let (ea, eb) = motor_ends(d, joint);
+    let (a, b) = (at(world, &ea), at(world, &eb));
+    let x = a.rot.x_axis;
+    if axis == Axis::AngX {
+        (angle(&a, &b), (b.w - a.w).dot(x))
+    } else {
+        // (A's own turning carries the axis along.)
+        let d = b.p - a.p;
+        (d.dot(x), (b.v - a.v - a.w.cross(d)).dot(x))
+    }
+}
+
 fn distance(j: Builder) -> Builder {
     j.coupled_axes(Mask::LIN_AXES).motor_model(Axis::LinX, MotorModel::AccelerationBased).motor_max_force(Axis::LinX, f32::MAX)
 }
@@ -314,6 +360,63 @@ fn give(world: &rp::PhysicsWorld, ends: [(&End, Vec3); 2], n: Vec3) -> f32 {
             rv(n).dot(m.effective_inv_mass * rv(n)) + t.dot(m.effective_world_inv_inertia * t)
         })
         .sum()
+}
+
+/// Changes how fast B turns from A about `n` by `by`. `pinned`: without moving the
+/// two points apart, which takes a push there as well.
+fn turn_apart(world: &mut rp::PhysicsWorld, ends: [(&End, Vec3); 2], n: Vec3, by: f32, pinned: bool) {
+    // What a unit turning push does to each, and to the speed between the points.
+    let (mut k, mut slip, mut turned) = (Mat3::ZERO, Vec3::ZERO, 0.0);
+    let mut bodies = Vec::with_capacity(2);
+    for ((e, p), sign) in ends.into_iter().zip([-1.0f32, 1.0]) {
+        let Some((h, b)) = e.body.and_then(|h| Some((h, world.bodies.get(h).filter(|b| b.is_dynamic())?))) else { continue };
+        let m = b.mass_properties();
+        let inertia = |v: Vec3| gv(m.effective_world_inv_inertia * rv(v));
+        let arm = p - gv(b.center_of_mass());
+        let w = inertia(n);
+        slip += w.cross(arm);
+        turned += w.dot(n);
+        let col = |v: Vec3| gv(m.effective_inv_mass * rv(v)) + inertia(arm.cross(v)).cross(arm);
+        k += Mat3::from_cols(col(Vec3::X), col(Vec3::Y), col(Vec3::Z));
+        bodies.push((h, p, sign, arm));
+    }
+    // The push at the points that undoes the slip, and how it turns them.
+    let hold = if pinned && k.determinant().abs() > 1.0e-12 { -(k.inverse() * slip) } else { Vec3::ZERO };
+    if hold != Vec3::ZERO {
+        for &(h, _, _, arm) in &bodies {
+            turned += gv(world.bodies[h].mass_properties().effective_world_inv_inertia * rv(arm.cross(hold))).dot(n);
+        }
+    }
+    if turned <= 1.0e-9 {
+        return;
+    }
+    let j = by / turned;
+    for (h, p, sign, ..) in bodies {
+        let b = &mut world.bodies[h];
+        b.apply_torque_impulse(rv(n * (sign * j)), true);
+        b.apply_impulse_at_point(rv(hold * (sign * j)), rv(p), true);
+    }
+}
+
+/// Changes how fast B moves from A along `n` by `by`: a push at `p` where they may
+/// turn from each other, else at the middle of the lighter one, which it doesn't turn.
+fn push_apart(world: &mut rp::PhysicsWorld, ends: [&End; 2], p: Vec3, n: Vec3, by: f32, turns: bool) {
+    let mass = |e: &End| e.body.and_then(|h| world.bodies.get(h)).filter(|b| b.is_dynamic()).map(|b| (b.mass_properties().effective_inv_mass.dot(rv(n * n)), gv(b.center_of_mass())));
+    let (ma, mb) = (mass(ends[0]), mass(ends[1]));
+    let (p, g) = if turns {
+        (p, give(world, [(ends[0], p), (ends[1], p)], n))
+    } else {
+        let lighter = [ma, mb].into_iter().flatten().max_by(|x, y| x.0.total_cmp(&y.0));
+        (lighter.map_or(p, |m| m.1), ma.map_or(0.0, |m| m.0) + mb.map_or(0.0, |m| m.0))
+    };
+    if g <= 1.0e-9 {
+        return;
+    }
+    for (e, sign) in ends.into_iter().zip([-1.0, 1.0]) {
+        if let Some(b) = e.body.and_then(|h| world.bodies.get_mut(h)).filter(|b| b.is_dynamic()) {
+            b.apply_impulse_at_point(rv(n * (sign * by / g)), rv(p), true);
+        }
+    }
 }
 
 impl Drives {
@@ -386,7 +489,7 @@ impl Drives {
             }
         }
         motors.iter_mut().for_each(|m| m.set = None);
-        self.by_ref.insert(r, Drive { desc: desc.clone(), joints: handles, motors, reel, turned, gyro, seen: true });
+        self.by_ref.insert(r, Drive { desc: desc.clone(), joints: handles, motors, reel, turned, gyro, seen: true, stops: stops(desc) });
     }
 
     /// Takes away what was not `put` since `begin`.
@@ -430,6 +533,9 @@ impl Drives {
                 continue;
             }
             d.motors(world, h, up);
+            if up {
+                d.bounce(world, h);
+            }
             if d.reel.is_some() {
                 d.wind(world, h, up);
             } else if up {
@@ -442,16 +548,7 @@ impl Drives {
 impl Drive {
     fn motors(&mut self, world: &mut rp::PhysicsWorld, h: f32, up: bool) {
         for m in &mut self.motors {
-            let (ea, eb) = motor_ends(&self.desc, m.joint);
-            let (a, b) = (at(world, &ea), at(world, &eb));
-            let x = a.rot.x_axis;
-            let (place, now) = if m.axis == Axis::AngX {
-                (angle(&a, &b), (b.w - a.w).dot(x))
-            } else {
-                // (A's own turning carries the axis along.)
-                let d = b.p - a.p;
-                (d.dot(x), (b.v - a.v - a.w.cross(d)).dot(x))
-            };
+            let (place, now) = along(world, &self.desc, m.joint, m.axis);
             let law = match self.desc.class {
                 Class::RotateP { target_angle } => {
                     let step = mech::ROTATE_P_STEP;
@@ -484,6 +581,47 @@ impl Drive {
                 j.data.set_motor_model(m.axis, MotorModel::AccelerationBased).set_motor_velocity(m.axis, v, HOLD).set_motor_max_force(m.axis, max);
             }
         }
+    }
+
+    /// Throws back what is about to run into its limit. (By a push of its own: the
+    /// solver's few passes don't bring a motor and an off-centre pivot to agree.)
+    fn bounce(&self, world: &mut rp::PhysicsWorld, h: f32) {
+        for s in &self.stops {
+            let (place, now) = along(world, &self.desc, s.joint, s.axis);
+            let least = mech::JOINT_BOUNCE_LEAST[(s.axis == Axis::AngX) as usize];
+            let next = place + now * h;
+            let hits = now > least && next + mech::JOINT_BOUNCE_NEAR >= s.range[1] || now < -least && next - mech::JOINT_BOUNCE_NEAR <= s.range[0];
+            if !hits {
+                continue;
+            }
+            let (ea, eb) = motor_ends(&self.desc, s.joint);
+            let (a, b) = (at(world, &ea), at(world, &eb));
+            let by = -(1.0 + s.keeps) * now;
+            if s.axis == Axis::AngX {
+                turn_apart(world, [(&ea, a.p), (&eb, b.p)], a.rot.x_axis, by, true);
+            } else {
+                let turns = matches!(self.desc.class, Class::Sliding { variant: 2, .. });
+                push_apart(world, [&ea, &eb], b.p, a.rot.x_axis, by, turns);
+            }
+        }
+        // A cone has no such axis: a push about the way it leans.
+        let (half, e, axis) = match self.desc.class {
+            Class::BallSocket { upper, restitution, limits: true, .. } => (upper, restitution, 0),
+            Class::Universal { max_angle, restitution, limits: true } => (max_angle, restitution, 0),
+            Class::Torsion { max_angle, restitution, limits: true, .. } => (max_angle, restitution, 1),
+            _ => return,
+        };
+        let (ea, eb) = (self.desc.a, self.desc.b);
+        let (a, b) = (at(world, &ea), at(world, &eb));
+        let (ua, ub) = (a.rot.col(axis), b.rot.col(axis));
+        let half = half.to_radians().abs();
+        let n = ua.cross(ub).normalize_or_zero();
+        let now = (b.w - a.w).dot(n);
+        if e <= 0.0 || half >= PI || n == Vec3::ZERO || now <= mech::JOINT_BOUNCE_LEAST[1] || ua.angle_between(ub) + now * h + mech::JOINT_BOUNCE_NEAR < half {
+            return;
+        }
+        let pinned = !matches!(self.desc.class, Class::Torsion { .. });
+        turn_apart(world, [(&ea, a.p), (&eb, b.p)], n, -(1.0 + e.min(1.0)) * now, pinned);
     }
 
     /// A powered rope: its length runs toward the target at the winch's speed, and

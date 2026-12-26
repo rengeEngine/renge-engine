@@ -298,11 +298,16 @@ fn part_shade(in: PartOut) -> vec4<f32> {
         }
         if (mp1.y > 0.5) {
             // DefaultUnifiedDetiledFS: two copies of the maps, moved by
-            // sin((3, 7) × i) for the noise level i and i + 1, mixed by its
-            // fraction (the uv's own gradients for both).
+            // sin((3, 7) × i) for the noise level i and i + 1, mixed around the
+            // middle between them (the uv's own gradients for both). Elsewhere
+            // one copy is all there is, and the other isn't read.
             let k = detile_noise(muv * mp1.x) * DETILE_LEVELS;
-            let f = fract(k);
-            let i = floor(k);
+            var f = smoothstep(DETILE_BLEND.x, DETILE_BLEND.y, fract(k));
+            var i = floor(k);
+            if (f >= 1.0) {
+                f = 0.0;
+                i += 1.0;
+            }
             var ua = muv + sin(vec2<f32>(3.0, 7.0) * i);
             var ub = muv + sin(vec2<f32>(3.0, 7.0) * (i + 1.0));
             if (steps > 0.0) {
@@ -310,15 +315,20 @@ fn part_shade(in: PartOut) -> vec4<f32> {
                 if (f > RELIEF_MIN_SHARE) { ub += relief_shift(layer, ub, mdx, mdy, slope, steps); }
             }
             if (own && mc.z > 0.5) {
-                material_ao = mix(textureSampleGrad(mat_emission, low_material_sampler, ua, layer, mdx, mdy).r,
-                    textureSampleGrad(mat_emission, low_material_sampler, ub, layer, mdx, mdy).r, f);
+                material_ao = textureSampleGrad(mat_emission, low_material_sampler, ua, layer, mdx, mdy).r;
             }
-            a = mix(textureSampleGrad(mat_albedo, studs_sampler, ua, layer, mdx, mdy),
-                textureSampleGrad(mat_albedo, studs_sampler, ub, layer, mdx, mdy), f);
-            let sa = textureSampleGrad(mat_surface, studs_sampler, ua, layer, mdx, mdy);
-            let sb = textureSampleGrad(mat_surface, studs_sampler, ub, layer, mdx, mdy);
-            su = mix(sa, sb, f);
-            nm = mix(mat_normal(sa), mat_normal(sb), f);
+            a = textureSampleGrad(mat_albedo, studs_sampler, ua, layer, mdx, mdy);
+            su = textureSampleGrad(mat_surface, studs_sampler, ua, layer, mdx, mdy);
+            nm = mat_normal(su);
+            if (f > 0.0) {
+                if (own && mc.z > 0.5) {
+                    material_ao = mix(material_ao, textureSampleGrad(mat_emission, low_material_sampler, ub, layer, mdx, mdy).r, f);
+                }
+                a = mix(a, textureSampleGrad(mat_albedo, studs_sampler, ub, layer, mdx, mdy), f);
+                let sb = textureSampleGrad(mat_surface, studs_sampler, ub, layer, mdx, mdy);
+                su = mix(su, sb, f);
+                nm = mix(nm, mat_normal(sb), f);
+            }
         } else if (shader_type == 6u) {
             // DefaultUnifiedWangFS: atlas coordinates, gradients of the
             // unsplit uv. Detail normal still uses the original tiled uv.

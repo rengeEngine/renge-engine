@@ -1536,6 +1536,105 @@ mod tests {
         }
     }
 
+    /// How high the pendulum comes back after its first fall onto a stop straight
+    /// below the pivot, as a share of the 5 studs it fell.
+    fn back_up(class: &str, props: &[(&str, Variant)]) -> f32 {
+        let (mut doc, bob) = pendulum(class, props);
+        let mut p = Physics::new(&mut doc);
+        let (mut fell, mut best) = (false, 0.0f32);
+        for _ in 0..70 {
+            p.sync(&mut doc);
+            p.step(&mut doc, 1.0 / 60.0);
+            let b = pos(&doc, bob);
+            assert!(((b - Vec3::new(0.0, 300.0, 0.0)).length() - 5.0).abs() < 0.3, "{class}: left the pivot: {b:?}");
+            fell |= b.y < 295.4;
+            if fell {
+                assert!(b.z > -0.4, "{class}: went through its stop: {b:?}");
+                best = best.max((b.y - 295.0) / 5.0);
+            }
+        }
+        assert!(fell, "{class} fell");
+        best
+    }
+
+    /// What falls comes back to restitution squared of its height.
+    #[test]
+    fn restitution_bounces_hinges_off_their_limits() {
+        let on = |name| (name, Variant::Bool(true));
+        for e in [0.0f32, 0.5, 0.9] {
+            // (it turns +90 about X from level to straight down)
+            let hinge = back_up("HingeConstraint", &[on("LimitsEnabled"), ("LowerAngle", (-90.0f32).into()), ("UpperAngle", 90.0f32.into()), ("Restitution", e.into())]);
+            assert!((hinge - e * e).abs() < 0.12, "hinge, restitution {e}: back to {hinge}");
+        }
+    }
+
+    #[test]
+    fn restitution_bounces_slides_off_their_limits() {
+        for (class, e) in [("PrismaticConstraint", 0.0f32), ("PrismaticConstraint", 0.5), ("PrismaticConstraint", 0.9), ("CylindricalConstraint", 0.5)] {
+            let mut doc = Document::new_place();
+            let ws = doc.workspace().unwrap();
+            let top = doc.dom.insert(ws, part("Top", Vec3::new(0.0, 300.0, 0.0), true));
+            let bob = doc.dom.insert(ws, part("Bob", Vec3::new(0.0, 300.0, 0.0), false).with_property("CanCollide", false));
+            // (both X axes straight down)
+            let down = CFrame::new(Vector3::new(0.0, 0.0, 0.0), rbx_dom_weak::types::Matrix3::new(
+                Vector3::new(0.0, 1.0, 0.0), Vector3::new(-1.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)));
+            // (held at a corner, off its middle)
+            let down = |x: f32| CFrame::new(Vector3::new(x, 0.0, 0.0), down.orientation);
+            let a0 = doc.dom.insert(top, InstanceBuilder::new("Attachment").with_property("CFrame", down(0.5)));
+            let a1 = doc.dom.insert(bob, InstanceBuilder::new("Attachment").with_property("CFrame", down(0.5)));
+            doc.dom.insert(top, InstanceBuilder::new(class).with_property("Attachment0", a0).with_property("Attachment1", a1)
+                .with_property("LimitsEnabled", true).with_property("LowerLimit", 0.0f32).with_property("UpperLimit", 5.0f32).with_property("Restitution", e));
+            let mut p = Physics::new(&mut doc);
+            let (mut fell, mut best) = (false, 0.0f32);
+            let mut last = 0.0;
+            for i in 0..600 {
+                p.sync(&mut doc);
+                p.step(&mut doc, 1.0 / 60.0);
+                let up = pos(&doc, bob).y - 295.0;
+                assert!(up > -0.3, "{class}: through its stop: {up}");
+                fell |= up < 0.6;
+                if fell && i < 60 { best = best.max(up / 5.0); }
+                last = up;
+            }
+            assert!(fell && (best - e * e).abs() < 0.13, "{class}, restitution {e}: back to {best}");
+            assert!(last.abs() < 0.1 || e > 0.8, "{class}, restitution {e}: comes to rest, not {last}");
+        }
+    }
+
+    /// A bob turning at 3 rad/s into a cone of 30 degrees comes back with its share.
+    #[test]
+    fn a_socket_and_a_universal_joint_bounce_off_their_cone() {
+        for class in ["BallSocketConstraint", "UniversalConstraint"] {
+            for e in [0.0f32, 0.8] {
+                let mut doc = Document::new_place();
+                let ws = doc.workspace().unwrap();
+                doc.set_prop_live(ws, "Gravity".into(), 0.0f32.into());
+                let top = doc.dom.insert(ws, part("Top", Vec3::new(0.0, 300.0, 0.0), true));
+                let bob = doc.dom.insert(ws, part("Bob", Vec3::new(3.0, 300.0, 0.0), false).with_property("CanCollide", false));
+                let a0 = doc.dom.insert(top, InstanceBuilder::new("Attachment"));
+                let a1 = doc.dom.insert(bob, InstanceBuilder::new("Attachment").with_property("CFrame", CFrame::new(Vector3::new(-3.0, 0.0, 0.0), CFrame::identity().orientation)));
+                let limit = if class == "UniversalConstraint" { "MaxAngle" } else { "UpperAngle" };
+                doc.dom.insert(top, InstanceBuilder::new(class).with_property("Attachment0", a0).with_property("Attachment1", a1)
+                    .with_property("LimitsEnabled", true).with_property(limit, 30.0f32).with_property("Restitution", e));
+                let mut p = Physics::new(&mut doc);
+                p.sync(&mut doc);
+                let body = p.world.colliders[p.parts[&bob].collider].parent().unwrap();
+                let b = &mut p.world.bodies[body];
+                b.set_angvel(rv(Vec3::Z * 3.0), true);
+                b.set_linvel(rv(Vec3::Y * 9.0), true);
+                let mut most = 0.0f32;
+                for _ in 0..24 {
+                    p.sync(&mut doc);
+                    p.step(&mut doc, 1.0 / 60.0);
+                    most = most.max(pos(&doc, bob).y - 300.0);
+                }
+                let w = p.world.bodies[body].angvel().z;
+                assert!(most < 3.0 * 0.5 + 0.15, "{class}: past its cone: {most}");
+                assert!((w + 3.0 * e).abs() < 0.35, "{class}, restitution {e}: turns {w} after");
+            }
+        }
+    }
+
     #[test]
     fn a_fixed_parts_mass_is_kept_until_its_shape_changes() {
         let mut doc = Document::new_place();

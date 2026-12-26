@@ -186,7 +186,7 @@ pub(super) fn shader_source_all() -> String {
         m::MIRROR_LEAST[1],
         m::MIRROR_SPREAD,
         m::MIRROR_EDGE,
-        format!("const TERRAIN_CAPTURE_ID: bool = {};\nconst TERRAIN_CAPTURE_NO_AO: bool = {};\nconst DETILE_LEVELS: f32 = {:?};\nconst WANG_CELLS: f32 = {:?};\nconst MATERIAL_DIFFUSE_FADE_DEPTH: f32 = {:?};\nconst MATERIAL_LQ_DIFFUSE_CUTOFF: f32 = {:?};\n{}{}", env_terrain_capture_id(), env_terrain_capture_no_ao(), m::DETILE_LEVELS, m::WANG_CELLS, m::MATERIAL_DIFFUSE_FADE_DEPTH, m::MATERIAL_LQ_DIFFUSE_CUTOFF, shadow_consts() + &relief_consts(), format!("{grass}{}{}{}", crate::motion::constants(), crate::shaders::SCENE, include_str!("../motion.wgsl")))
+        format!("const TERRAIN_CAPTURE_ID: bool = {};\nconst TERRAIN_CAPTURE_NO_AO: bool = {};\nconst DETILE_LEVELS: f32 = {:?};\nconst DETILE_BLEND: vec2<f32> = vec2<f32>({:?}, {:?});\nconst WANG_CELLS: f32 = {:?};\nconst MATERIAL_DIFFUSE_FADE_DEPTH: f32 = {:?};\nconst MATERIAL_LQ_DIFFUSE_CUTOFF: f32 = {:?};\n{}{}", env_terrain_capture_id(), env_terrain_capture_no_ao(), m::DETILE_LEVELS, m::DETILE_BLEND[0], m::DETILE_BLEND[1], m::WANG_CELLS, m::MATERIAL_DIFFUSE_FADE_DEPTH, m::MATERIAL_LQ_DIFFUSE_CUTOFF, shadow_consts() + &relief_consts(), format!("{grass}{}{}{}", crate::motion::constants(), crate::shaders::SCENE, include_str!("../motion.wgsl")))
     )
 }
 

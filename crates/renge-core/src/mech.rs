@@ -505,6 +505,8 @@ pub const PHYSICS_SUBSTEPS: usize = 1; // rapier solver iterations per 1/240 s w
 pub const PHYSICS_SETTLE_PASSES: usize = 2; // times a world step goes over its contacts and joints again without the push out of overlap; with one, a box landing flat was left turning at 2 rad/s and hopped
 pub const ANIMATION_SPRING_HZ: f32 = 60.0; // AnimationConstraint (IsKinematic off): its spring's frequency at strength 1
 pub const ROTATE_P_STEP: f32 = 0.01; // legacy RotateP: radians a world step toward its angle
+pub const JOINT_BOUNCE_LEAST: [f32; 2] = [1.0, 0.2]; // studs/s and rad/s: slower than this a hinge or slide comes to rest at its limit instead of bouncing (Restitution)
+pub const JOINT_BOUNCE_NEAR: f32 = 0.01; // studs or radians short of the limit that count as there: gravity's part of the tick
 pub const FALLEN_PARTS_HEIGHT: f32 = -500.0; // Workspace.FallenPartsDestroyHeight default
 
 // Character (Play)
@@ -1391,6 +1393,7 @@ pub const PART_MATERIAL_2022: [[f32; 6]; 43] = [
     [1.0, 0.0, 0.0, 0.0, 0.0, 8.0], // Rubber (type 4)
 ];
 pub const DETILE_LEVELS: f32 = 8.0; // Detiled FS: k = noise(uv × noiseScale).x × this; copies at uv + sin((3, 7) × floor(k)) and floor(k) + 1, mixed by fract(k)
+pub const DETILE_BLEND: [f32; 2] = [0.3, 0.7]; // where between two levels their copies mix; outside it only one is read, which made a hall of such floors and walls a millisecond cheaper
 pub const DETILE_NOISE: &str = "rbxasset://textures/noise.dds"; // its noise
 
 // Studio 0.746: (index, Use2022Materials), copied by
