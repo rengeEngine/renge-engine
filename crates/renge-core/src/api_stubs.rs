@@ -15,7 +15,7 @@ pub struct Stub {
     pub default: &'static str,
 }
 
-pub static STUBS: [Stub; 7479] = [
+pub static STUBS: [Stub; 7480] = [
     Stub { class: "Object", member: "ClassName", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "className", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "GetPropertyChangedSignal", kind: Kind::Function, read_only: false, default: "@signal" },
@@ -3935,6 +3935,7 @@ pub static STUBS: [Stub; 7479] = [
     Stub { class: "Lighting", member: "AutoExposureSpeed", kind: Kind::Property, read_only: false, default: "1" },
     Stub { class: "Lighting", member: "AutoExposureStrength", kind: Kind::Property, read_only: false, default: "0.6" },
     Stub { class: "Lighting", member: "ExposureCompensation", kind: Kind::Property, read_only: false, default: "0" },
+    Stub { class: "Lighting", member: "FilmCurve", kind: Kind::Property, read_only: false, default: "false" },
     Stub { class: "Lighting", member: "FogColor", kind: Kind::Property, read_only: false, default: "Color3.new()" },
     Stub { class: "Lighting", member: "FogEnd", kind: Kind::Property, read_only: false, default: "0" },
     Stub { class: "Lighting", member: "FogStart", kind: Kind::Property, read_only: false, default: "0" },

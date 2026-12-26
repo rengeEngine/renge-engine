@@ -71,6 +71,8 @@ The rest of `docs/`:
 - [docs/HAZE.md](docs/HAZE.md): haze and light beams, and the areas that have them.
 - [docs/EXPOSURE.md](docs/EXPOSURE.md): `Lighting.AutoExposure`, the picture adapting to
   bright and dark places.
+- [docs/FILM-CURVE.md](docs/FILM-CURVE.md): `Lighting.FilmCurve`, bright things keeping
+  their colour.
 - [docs/FIRST-PERSON.md](docs/FIRST-PERSON.md): `DrawInFront`, for first-person arms that
   don't go into walls.
 - `checks/notes/`: notes on finding paths and on posing arms and legs.

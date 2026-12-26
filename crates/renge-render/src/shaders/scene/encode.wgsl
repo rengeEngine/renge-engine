@@ -24,7 +24,12 @@ fn ign_dither(xy: vec2<f32>) -> f32 {
 
 /// Linear light -> Studio's R10G10B10A2 sqrt scene encoding.
 fn scene_enc(c: vec3<f32>) -> vec3<f32> {
-    let e = sqrt(clamp(max(c, vec3<f32>(0.0)) * see_k(), vec3<f32>(0.0), vec3<f32>(1.0)));
+    var v = max(c, vec3<f32>(0.0)) * see_k();
+    if (g.params.z < -0.5) {
+        // The film-like curve: what is too bright to store keeps its colour.
+        v /= max(max(v.r, max(v.g, v.b)), 1.0);
+    }
+    let e = sqrt(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0)));
     if (DITHER_OUT) {
         return clamp(e + vec3<f32>(ign_dither(FRAG_XY)), vec3<f32>(0.0), vec3<f32>(1.0));
     }

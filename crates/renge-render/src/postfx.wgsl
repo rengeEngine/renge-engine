@@ -13,7 +13,7 @@
 
 struct PostFxUniform {
     // p0: (exposure, blur_weight, tonemap_mode, flags)
-    // tonemap_mode: 0 = Default, 1 = Retro, 2 = RawSqrt (no tone curve / debug)
+    // tonemap_mode: 0 = Default, 1 = Retro, 2 = RawSqrt (no tone curve / debug), 3 = Film
     // flags: bit0 = terrain_capture_id, bit1 = raw_debug
     p0: vec4<f32>,
     // p1: (bloom_intensity, bloom_threshold, upsample_weight, near_plane)
@@ -544,7 +544,32 @@ fn apply_tonemap(x: vec3<f32>) -> vec3<f32> {
     }
     // Studio Default tonemapper: (0.3, 0.4, 0.38, 0.12) * 1.0
     let ax = y * 0.3;
-    return (y * (ax + vec3<f32>(0.4))) / (y * (ax + vec3<f32>(0.38)) + vec3<f32>(0.12));
+    let mapped = (y * (ax + vec3<f32>(0.4))) / (y * (ax + vec3<f32>(0.38)) + vec3<f32>(0.12));
+    if (mode == 3) {
+        return film(y, mapped);
+    }
+    return mapped;
+}
+
+const FILM_FROM: f32 = 0.3; // mech.rs
+const FILM_FULL: f32 = 1.2;
+const FILM_KEEP: f32 = 0.9;
+const FILM_WHITE: f32 = 0.25;
+
+/// Lighting.FilmCurve. The curve takes red, green and blue one by one, so in
+/// bright light all three end up near 1: white. This takes the strongest
+/// through it and gives the others their share of that, the more the brighter.
+/// Darker things stay as they are, and the very brightest go some way to white.
+fn film(x: vec3<f32>, mapped: vec3<f32>) -> vec3<f32> {
+    let strongest = max(x.r, max(x.g, x.b));
+    if (strongest <= FILM_FROM) {
+        return mapped;
+    }
+    let top = max(mapped.r, max(mapped.g, mapped.b));
+    // (shares of light, for a screen that shows about the 2.2th power)
+    let share = pow(x / strongest, vec3<f32>(1.0 / 2.2));
+    let kept = mix(share, vec3<f32>(1.0), FILM_WHITE * smoothstep(FILM_FULL, 4.0, strongest)) * top;
+    return mix(mapped, kept, FILM_KEEP * smoothstep(FILM_FROM, FILM_FULL, strongest));
 }
 
 @fragment

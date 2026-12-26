@@ -1781,3 +1781,72 @@ fn the_exposure_adapts_to_what_is_seen() {
     let less = see(&mut r, glaring.0, glaring.1, true);
     assert!(less < bright, "glaring: {bright} to {less}");
 }
+
+/// The film-like curve: a glaring orange wall stays orange where it would
+/// turn yellow, one in ordinary light looks as it did, and brighter light
+/// never makes a color darker.
+#[test]
+fn the_film_curve_keeps_the_color_of_bright_things() {
+    use crate::postfx::TonemapMode as T;
+    use renge_core::mech;
+    let shader = include_str!("../../postfx.wgsl");
+    for (name, v) in [("FROM", mech::FILM_FROM), ("FULL", mech::FILM_FULL), ("KEEP", mech::FILM_KEEP), ("WHITE", mech::FILM_WHITE)] {
+        assert!(shader.contains(&format!("const FILM_{name}: f32 = {v:?};")), "{name}");
+    }
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    let cam = crate::camera::Camera { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, fov_deg: 70.0, ..Default::default() };
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 320.0));
+    let irr = [Vec3::splat(0.5); 6];
+    let fl = crate::lighting::globals(&renge_core::doc::Document::new_place(), &cam, rect, 0, false, &irr, &irr);
+    let d = part(block, MeshKind::Block, Vec3::new(0.0, 0.0, -6.0), Vec3::new(40.0, 40.0, 0.5));
+    r.set_item(Ref::new(), vec![PartDraw { color: [1.0, 0.6, 0.25], cast_shadow: false, ..d }]);
+    r.upscaling = Some("off");
+    let mut see = |light: f32, film: bool| -> [u8; 3] {
+        let mut globals = fl.globals;
+        for c in [&mut globals.ambient, &mut globals.outdoor] {
+            c[..3].iter_mut().for_each(|v| *v = light);
+        }
+        for c in [&mut globals.sun_color, &mut globals.lamp1] {
+            c[..3].iter_mut().for_each(|v| *v = 0.0);
+        }
+        globals.params[2] = if film { -1.0 } else { 0.0 };
+        let frame = Frame {
+            globals,
+            postfx: crate::postfx::PostFxParams { tonemap_mode: if film { T::Film } else { T::Default }, ..Default::default() },
+            quality: None,
+            cull_view_proj: cam.view_proj(rect),
+            fov_y: cam.fov_deg.to_radians(),
+            lights: &[],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(cam.pos, cam.forward(), [1.0, 1.0], fl.sun, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        for _ in 0..3 {
+            r.render(&rs, [320, 320], &frame);
+            r.finish_frame(&rs);
+        }
+        crate::render_thread::wait();
+        let (w, _, px) = r.read_frame(&rs).unwrap();
+        let at = (160 * w as usize + 160) * 4;
+        [px[at], px[at + 1], px[at + 2]]
+    };
+    let (plain, film) = (see(0.05, false), see(0.05, true));
+    assert_eq!(plain, film, "a dim wall");
+    let (plain, film) = (see(12.0, false), see(12.0, true));
+    assert!(plain[0].abs_diff(plain[1]) < 12, "without it the wall is yellow: {plain:?}");
+    assert!(film[0] > 235 && film[1] + 25 < film[0] && film[2] + 25 < film[1], "with it, orange: {film:?}");
+    let mut last = [0; 3];
+    for light in [0.05, 0.1, 0.2, 0.4, 0.8, 1.6, 3.2, 6.4, 12.8] {
+        let now = see(light, true);
+        assert!((0..3).all(|c| now[c].saturating_add(2) >= last[c]), "{light}: {last:?} to {now:?}");
+        last = now;
+    }
+}

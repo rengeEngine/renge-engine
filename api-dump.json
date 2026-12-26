@@ -99330,6 +99330,24 @@
                     }
                 },
                 {
+                    "Category": "Exposure",
+                    "MemberType": "Property",
+                    "Name": "FilmCurve",
+                    "Security": {
+                        "Read": "None",
+                        "Write": "None"
+                    },
+                    "Serialization": {
+                        "CanLoad": true,
+                        "CanSave": true
+                    },
+                    "ThreadSafety": "ReadSafe",
+                    "ValueType": {
+                        "Category": "Primitive",
+                        "Name": "bool"
+                    }
+                },
+                {
                     "Capabilities": {
                         "Read": [
                             "Environment"

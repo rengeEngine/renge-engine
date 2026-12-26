@@ -575,6 +575,7 @@ pub fn globals(
     // so the screen is sqrt(light / 4).
     let raw_debug = matches!(shade_debug().as_deref(), Some("light" | "local" | "sun" | "ambient" | "albedo" | "shadowmap" | "voxel-sun" | "sky-raw"));
     let no_tone = no_tone || raw_debug;
+    let film = matches!(get(auto_exposure::FILM), Some(Variant::Bool(true)));
     let bloom_i = if raw_debug { 0.0 } else { bloom_i };
     let fx_cc_on = fx.cc.is_some() && !raw_debug;
 
@@ -653,7 +654,7 @@ pub fn globals(
         params: [
             light_count as f32,
             2f32.powf(exposure),
-            if no_tone { 1.0 } else { 0.0 },
+            if no_tone { 1.0 } else if film { -1.0 } else { 0.0 },
             if skybox { 1.0 } else { 0.0 },
         ],
         fog,
@@ -783,6 +784,8 @@ pub fn globals(
         crate::postfx::TonemapMode::RawSqrt
     } else if fx.retro || saved_tech.is_some_and(|t| mech::TECHNOLOGY_NO_TONE_CURVE.contains(&t)) {
         crate::postfx::TonemapMode::Retro
+    } else if film {
+        crate::postfx::TonemapMode::Film
     } else {
         crate::postfx::TonemapMode::Default
     };
@@ -1748,6 +1751,25 @@ mod tests {
         assert!((t.x - 0.5).abs() < 1e-2 && (t.y - 0.5).abs() < 1e-2 && (t.z - 0.25).abs() < 1e-2);
         // ColorGradingEffect under Camera is ignored
         assert!(!fx.retro);
+    }
+
+    #[test]
+    fn the_film_curve_is_on_only_where_lighting_says_so() {
+        use crate::postfx::TonemapMode as T;
+        use rbx_dom_weak::{types::Enum, InstanceBuilder};
+        let mut d = Document::new_place();
+        let l = d.find_child(d.dom.root_ref(), "Lighting").unwrap();
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let mode = |d: &Document| {
+            let fl = globals(d, &Camera::default(), rect, 0, false, &[Vec3::ONE; 6], &[Vec3::ONE; 6]);
+            (fl.postfx.tonemap_mode, fl.globals.params[2])
+        };
+        assert_eq!(mode(&d), (T::Default, 0.0));
+        d.dom.get_by_ref_mut(l).unwrap().properties.insert(auto_exposure::FILM.into(), Variant::Bool(true));
+        assert_eq!(mode(&d), (T::Film, -1.0));
+        // A place graded Retro asks for that look.
+        d.dom.insert(l, InstanceBuilder::new("ColorGradingEffect").with_property("TonemapperPreset", Enum::from_u32(1)));
+        assert_eq!(mode(&d), (T::Retro, 1.0));
     }
 
     #[test]

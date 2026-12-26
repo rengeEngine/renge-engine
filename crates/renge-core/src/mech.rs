@@ -1249,6 +1249,11 @@ pub const CONTACT_LEAD: f32 = 0.35; // a light's shadow shows whole where it is 
 // Parts drawn in front of everything (in_front.rs), such as first-person arms.
 pub const FRONT_DEPTH: f32 = 0.9; // the depths from here to 1 are theirs: all else that near is within 1.1 times the near plane
 pub const FRONT_LIT: f32 = 0.3; // they are lit as if this share as far from the camera: in the room, also where they reach into a wall
+// The film-like curve (renge-render postfx.wgsl `film`, which has the same numbers).
+pub const FILM_FROM: f32 = 0.3; // brightness (1 a sunlit white wall) up to which nothing changes
+pub const FILM_FULL: f32 = 1.2; // and from which on colours are kept as far as they are
+pub const FILM_KEEP: f32 = 0.9; // how far: 1 all, 0 as without the curve
+pub const FILM_WHITE: f32 = 0.25; // how far the brightest the picture holds (4) goes to white all the same: a lamp glows and a lit ball stays round
 // Exposure that adapts (renge-render exposure.rs).
 pub const EXPOSURE_STRENGTH: f32 = 0.6; // Lighting.AutoExposureStrength: the share of the way to EXPOSURE_KEY the picture goes; at 1 a cave would be as bright as a beach
 pub const EXPOSURE_KEY: f32 = 0.35; // the brightness of a scene that is left as it is: an ordinary place in daylight

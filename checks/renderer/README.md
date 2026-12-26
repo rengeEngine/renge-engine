@@ -104,6 +104,12 @@ the camera. In the hall it gets easier to see, but it stays a dim hall; outside 
 and back: the doorway glares from inside and settles within a second, without flicker or swinging back and forth.
 Every preset ends up as bright as the others.
 
+## The film-like curve
+
+[film.luau](film.luau) has balls of eight colours in three rows, each row lit four times as strongly as the one below, and
+Neon bars above them. `ON` is `Lighting.FilmCurve`. With it every column keeps one colour up to the top (orange doesn't
+turn yellow), the balls still look round, and the lowest row hardly differs from the picture without.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and

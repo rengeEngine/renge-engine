@@ -24,6 +24,8 @@ pub enum TonemapMode {
     Retro = 1,
     /// Raw `sqrt(clamp(x, 0, 1))` for legacy places without saved Technology or debug views.
     RawSqrt = 2,
+    /// The Default curve, with bright things keeping their colour: `Lighting.FilmCurve`.
+    Film = 3,
 }
 
 /// Complete per-frame post-processing parameters computed by `lighting::globals`

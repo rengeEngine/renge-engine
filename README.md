@@ -123,7 +123,7 @@ NVIDIA card yet. What games may still miss is in [ENGINE-GAPS.md](docs/ENGINE-GA
 |---|---|
 | [Materials, meshes, animations, sounds](docs/CUSTOM-ASSETS.md) | [AGENTS.md](AGENTS.md): where to start |
 | [Movement](docs/MOVEMENT.md), [animation](docs/ANIMATION.md) and [sound](docs/AUDIO.md) | [Developing](docs/DEVELOPING.md): crates, files, test tools |
-| [Shaders](docs/SHADERS.md), [haze and light beams](docs/HAZE.md), [exposure](docs/EXPOSURE.md), [first-person arms](docs/FIRST-PERSON.md) | [What "correct" means](docs/CORRECT.md) |
+| [Shaders](docs/SHADERS.md), [haze and light beams](docs/HAZE.md), [exposure](docs/EXPOSURE.md), [film-like colours](docs/FILM-CURVE.md), [first-person arms](docs/FIRST-PERSON.md) | [What "correct" means](docs/CORRECT.md) |
 | [Text and voice chat](docs/CHAT.md) | [The editor's window](docs/EDITOR-UI.md) |
 | [Services and their names](docs/SERVICES.md) | [Where the renderer is going](docs/RENDERER-PLAN.md) |
 | [Scripting in Neovim](docs/NEOVIM.md) | [What the engine can't do yet](docs/ENGINE-GAPS.md) |
