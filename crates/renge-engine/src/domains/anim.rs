@@ -160,6 +160,7 @@ pub const METHODS: &[(&str, &str)] = &[
     ("GetPlayingAnimationTracks", "AnimationController"),
     ("GetParameter", "AnimationTrack"),
     ("SetParameter", "AnimationTrack"),
+    ("GetActiveStates", "AnimationTrack"),
     ("GetParameterDefaults", "AnimationTrack"),
     ("GetTargetNames", "AnimationTrack"),
     ("GetTargetInstance", "AnimationTrack"),

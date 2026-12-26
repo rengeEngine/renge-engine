@@ -183,6 +183,7 @@ impl Editor {
             "steam_join" => (true, None),
             "team_test" => (!self.start.visible, Some(self.steam.testing())),
             "avatar_settings" => (true, Some(self.avatar_settings_open || self.ui.panels_open.contains("Character Settings"))),
+            "animation_graph" => (true, open("Animation Graph")),
             "terrain_editor" => {
                 if self.builtin_tools.use_classic(renge_core::renge_settings::BuiltinTool::TerrainEditor) {
                     self.promoted_button_state("TerrainEditor")
@@ -690,6 +691,7 @@ impl Editor {
                 self.open_game_settings();
             }
             "avatar_settings" => self.avatar_settings_open = !self.avatar_settings_open,
+            "animation_graph" => self.ui.panel_requests.push((Tab::AnimationGraph, None)),
             "terrain_editor" => {
                 if self.builtin_tools.use_classic(renge_core::renge_settings::BuiltinTool::TerrainEditor) {
                     self.trigger_promoted_plugin_button("TerrainEditor");

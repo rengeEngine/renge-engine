@@ -747,6 +747,10 @@ function TRACK.GetParameterDefaults(self)
     local defaults = __rs_anim_graph(self)
     return defaults and table.clone(defaults) or {}
 end
+-- The states a graph's state machines are in, the outermost first.
+function TRACK.GetActiveStates(self)
+    return __rs_anim_states(self)
+end
 function TRACK.GetTargetNames() error("AnimationTrack:GetTargetNames is not available yet!", 0) end
 function TRACK.GetTargetInstance() error("AnimationTrack:GetTargetInstance is not available yet!", 0) end
 function TRACK.SetTargetInstance() error("AnimationTrack:SetTargetInstance is not available yet!", 0) end

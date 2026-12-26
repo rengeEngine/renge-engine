@@ -51,6 +51,19 @@ enum Show {
     Assets(&'static str, &'static str),
     /// The last of those: Character Settings, with the movement unfolded or not.
     CharacterSettings(bool),
+    /// RENGE_UI_SHOTS=animation_graph: the panel with a new player graph, at
+    /// this state or arrow of it, trying these parameters.
+    Graph(GraphShot, &'static [(&'static str, f64)]),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum GraphShot {
+    None,
+    Whole,
+    States,
+    State(&'static str),
+    Way(&'static str),
+    Inside(&'static str),
 }
 
 pub struct UiShots {
@@ -217,6 +230,19 @@ impl UiShots {
             let _ = std::fs::create_dir_all(&dir);
             return UiShots { dir, shots, i: 0, t: 0, queue: Vec::new(), asked: false, rects: Default::default(), view_baseline: None, done: false };
         }
+        if std::env::var("RENGE_UI_SHOTS").as_deref() == Ok("animation_graph") {
+            let shots = [
+                ("graph-none", GraphShot::None, &[][..]),
+                ("graph-whole", GraphShot::Whole, &[]),
+                ("graph-states", GraphShot::States, &[("Speed", 16.0)]),
+                ("graph-way", GraphShot::Way("Jump"), &[("InAir", 1.0)]),
+                ("graph-state", GraphShot::State("Climb"), &[("InAir", 0.0), ("Climbing", 1.0), ("Up", 5.0)]),
+                ("graph-inside", GraphShot::Inside("Ground"), &[("Climbing", 0.0), ("Speed", 9.0)]),
+            ];
+            let shots = shots.map(|(name, at, tries)| (name.to_string(), Show::Graph(at, tries))).into();
+            let _ = std::fs::create_dir_all(&dir);
+            return UiShots { dir, shots, i: 0, t: 0, queue: Vec::new(), asked: false, rects: Default::default(), view_baseline: None, done: false };
+        }
         // RENGE_UI_SHOTS=layouts: both editor layouts, their menus and buttons.
         if std::env::var("RENGE_UI_SHOTS").as_deref() == Ok("layouts") {
             let shots = [
@@ -365,10 +391,11 @@ impl Editor {
                 }
                 Show::PluginPopup => !self.plugin_bar.model.menus.is_empty(),
                 Show::Assets(..) => self.asset_browser.settled(),
+                Show::Graph(..) => self.graph_window.settled(),
                 _ => true,
             };
             if !ready {
-                if !matches!(show, Show::Assets(..)) {
+                if !matches!(show, Show::Assets(..) | Show::Graph(..)) {
                     self.ui.tab = crate::studio_ui::RibbonTab::Plugins;
                 }
                 self.harness.ui_shots = Some(s);
@@ -672,6 +699,7 @@ impl Editor {
                     s.queue.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed: s.t == 3, modifiers: Modifiers::NONE });
                 }
             }
+            (0, Show::Graph(at, tries)) => self.graph_shot(*at, tries),
             (0, Show::Assets(at, pick)) => {
                 self.ui.panel_requests.push((crate::app::Tab::AssetManager, Some(true)));
                 self.asset_browser.show(at, pick);

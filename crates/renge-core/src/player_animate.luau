@@ -7,6 +7,9 @@
 --
 -- walk, run and sprint have a Speed attribute: how fast, in studs a second,
 -- the clip itself walks. Feet stay put on the ground when it is right.
+--
+-- With an ObjectValue called Graph here, the AnimationGraphDefinition it points
+-- to moves the character instead (docs/ANIMATION-GRAPH.md).
 
 local character = script.Parent :: Model
 local humanoid = character:WaitForChild("Humanoid") :: Humanoid
@@ -149,8 +152,12 @@ local speedNow = 0
 local landedAt = -math.huge
 local dead = false
 
+-- An animation graph of the place's own does all of it, from what it is told
+-- each frame.
+local graphTrack: AnimationTrack? = nil
+
 local function update()
-	if dead then
+	if dead or graphTrack then
 		return
 	end
 	local state = humanoid:GetState()
@@ -344,8 +351,67 @@ if playEmote and playEmote:IsA("BindableFunction") then
 	end
 end
 
+-- What a graph can ask for by name. Anything else it asks for comes from an
+-- attribute of that name on the character.
+local function facts(): { [string]: number | boolean }
+	local state = humanoid:GetState()
+	local root = humanoid.RootPart
+	local moves = if root then root.CFrame:VectorToObjectSpace(root.AssemblyLinearVelocity) else Vector3.zero
+	local function round(n: number): number
+		return math.round(n * 10) / 10
+	end
+	return {
+		Speed = round(Vector3.new(moves.X, 0, moves.Z).Magnitude),
+		Forward = round(-moves.Z),
+		Right = round(moves.X),
+		Up = round(moves.Y),
+		Jumping = state == State.Jumping,
+		Falling = state == State.Freefall,
+		InAir = state == State.Jumping or state == State.Freefall,
+		Climbing = state == State.Climbing,
+		Swimming = state == State.Swimming,
+		Sitting = state == State.Seated,
+		HasTool = character:FindFirstChildOfClass("Tool") ~= nil,
+		Health = math.round(humanoid.Health),
+		Dead = dead or state == State.Dead,
+	}
+end
+
+local function runGraph(graph: Instance)
+	local track = (animator :: any):LoadAnimation(graph) :: AnimationTrack
+	track.Priority = Priority.Core
+	track.Looped = true
+	graphTrack = track
+	stop(0.1)
+	track:Play(0.1)
+	local told: { [string]: any } = {}
+	local wants: { [string]: any } = {}
+	game:GetService("RunService").PreAnimation:Connect(function()
+		if next(wants) == nil then
+			-- (known once the graph is loaded)
+			wants = track:GetParameterDefaults()
+		end
+		local now: { [string]: any } = facts()
+		for name, usual in wants do
+			local value = now[name]
+			local own = character:GetAttribute(name)
+			if typeof(own) == typeof(usual) then
+				value = own
+			end
+			if value ~= nil and value ~= told[name] and typeof(value) == typeof(usual) then
+				told[name] = value
+				track:SetParameter(name, value)
+			end
+		end
+	end)
+end
+
 humanoid.Died:Connect(function()
 	dead = true
+	if graphTrack and graphTrack:GetParameterDefaults().Dead ~= nil then
+		playTool(nil, true)
+		return
+	end
 	playTool(nil, true)
 	stop(0.15)
 	local track = load("death", false, Priority.Action4)
@@ -362,4 +428,18 @@ humanoid.Died:Connect(function()
 end)
 
 toolChanged()
+local asked = script:FindFirstChild("Graph")
+if asked and asked:IsA("ObjectValue") then
+	if not asked.Value then
+		-- (it may still be on its way from the server)
+		local waited = 0
+		while not asked.Value and waited < 5 do
+			waited += task.wait()
+		end
+	end
+	local graph = asked.Value
+	if graph and graph:IsA("AnimationGraphDefinition") then
+		runGraph(graph)
+	end
+end
 update()

@@ -251,7 +251,7 @@ ow.Value = over
 check()
 ow.Value = node(kind.OverNode)
 check(1) -- empty nested pose leaves the first input intact
-ow.Value = node(kind.MaskNode)
+ow.Value = node(kind.SequenceNode)
 check()
 ow.Value = root
 check()
@@ -871,3 +871,6 @@ mod nested;
 
 #[path = "anim_state_machine_tests.rs"]
 mod state_machine;
+
+#[path = "anim_space_tests.rs"]
+mod anim_space_tests;

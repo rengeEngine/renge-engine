@@ -745,6 +745,12 @@ pub const GRAPH_PARAM_SEND_HZ: f64 = 15.0; // Studio 0.750 AnimationGraphParamSe
 pub const GRAPH_PARAM_LIMIT: usize = 16; // Play transport bound based on AnimGraphMaxParameterCount
 pub const GRAPH_PARAM_ASSERT: f64 = 300.0; // Studio 0.750 AnimationGraphParamRateLimiterAssertAmount
 pub const GRAPH_PARAM_MAX: f64 = 360.0; // AnimationGraphParamRateLimiterMaxAmount, one-second decay
+/// State machines whose state is sent to other players, a graph.
+pub const GRAPH_STATES_LIMIT: usize = 16;
+/// How many states can be fading out at once.
+pub const GRAPH_FADES_MAX: usize = 4;
+/// Seconds of fade into a state another player went to by a way unknown here.
+pub const GRAPH_FOLLOW_FADE: f32 = 0.15;
 pub const BENCH_WARMUP_S: f32 = 3.0; // frames ignored after load / Play start before measuring
 pub const PERF_SECONDS: f32 = 10.0; // --bench default measured time
 pub const SELFTEST_PERF_SECONDS: f32 = 5.0; // the self-test's perf step (round 20: it runs after the 74 s Place A child and the run has 90 s in all)

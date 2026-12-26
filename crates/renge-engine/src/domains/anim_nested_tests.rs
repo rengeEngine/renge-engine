@@ -146,7 +146,7 @@ local edge = wire(inner, "Additive", over)
 ow.Value = inner
 over:SetAttribute("Weight", 0)
 check() -- cycle in a hidden subtree
-edge.Value = node(kind.Blend1DNode)
+edge.Value = node(kind.SequenceNode)
 check()
 edge.Value = base
 check(1) -- only the later reference to base is disconnected

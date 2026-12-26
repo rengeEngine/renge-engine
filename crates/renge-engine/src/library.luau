@@ -864,6 +864,9 @@ local nodeExprPins = {
     TrimEnd = true,
     Reverse = true,
     Trim = true,
+    X = true,
+    Y = true,
+    Selected = true,
 }
 
 local transitionExprPins = {
@@ -879,7 +882,7 @@ local transitionExprPins = {
 local function parse_graph(clip)
     local defaults = clip:GetAttributes()
     for name in defaults do
-        if string.sub(name, 1, 3) == "RBX" then defaults[name] = nil end
+        if string.sub(name, 1, 3) == "RBX" or name == "GraphId" then defaults[name] = nil end
     end
     local graph = {defaults = defaults}
     local output, count, hasValues = nil, 0, false
@@ -901,7 +904,28 @@ local function parse_graph(clip)
             if binding then
                 attrs[key .. "Binding"] = binding
                 attrs[key] = defaults[binding]
+            elseif type(value) == "string" and key ~= "AnimationId" then
+                -- (what is wired in counts for more)
+                attrs[key .. "Expr"] = attrs[key .. "Expr"] or value
+                attrs[key] = nil
             end
+        end
+        -- The poses wired into a node, by pin order and then by name.
+        local function poses(node)
+            local order, found = {}, {}
+            for index, pin in node:GetOrderedInputPinNames() do order[pin] = index end
+            for _, wire in node:GetChildren() do
+                if wire:IsA("ObjectValue") and wire.Value and wire.Value:IsA("AnimationNodeDefinition") then
+                    table.insert(found, wire)
+                end
+            end
+            table.sort(found, function(a, b)
+                local i, j = order[a.Name] or math.huge, order[b.Name] or math.huge
+                if i ~= j then return i < j end
+                return (tonumber(a.Name) or math.huge) < (tonumber(b.Name) or math.huge)
+                    or (tonumber(a.Name) == tonumber(b.Name) and a.Name < b.Name)
+            end)
+            return found
         end
         -- Follow the connected pose inputs once. Propagate the speed
         -- chain above a compositor to both branches, in output-to-source
@@ -973,6 +997,10 @@ local function parse_graph(clip)
                             local val = child.Value
                             if cname == "Entry" or cname == "DefaultState" or cname == "StartState" then
                                 if val then entryRef = val end
+                            elseif val == nil and child:GetAttribute("Id") then
+                                -- (a state with nothing in it yet)
+                                local entry = {name = cname, target = nil, wire = child, order = pinOrder[cname] or math.huge}
+                                table.insert(rawStates, entry)
                             elseif val and val:IsA("AnimationNodeDefinition")
                                 and (val.Parent == clip or val.Parent == node or val.Parent == container) then
                                 local entry = {name = cname, target = val, wire = child, order = pinOrder[cname] or math.huge}
@@ -1002,12 +1030,12 @@ local function parse_graph(clip)
                 local stateIndexByName = {}
                 for i, st in rawStates do
                     local stPath = {speeds = path.speeds and table.clone(path.speeds)}
-                    if not parse_node(st.target, stPath, depth + 1) then
+                    if st.target and not parse_node(st.target, stPath, depth + 1) then
                         ok = false
                         break
                     end
-                    states[i] = {name = st.name, input = stPath}
-                    stateIndexByInst[st.target] = i
+                    states[i] = {name = st.name, id = st.wire and st.wire:GetAttribute("Id"), input = stPath}
+                    if st.target then stateIndexByInst[st.target] = i end
                     if st.wire then stateIndexByInst[st.wire] = i end
                     if not stateIndexByName[st.name] then stateIndexByName[st.name] = i end
                 end
@@ -1081,6 +1109,8 @@ local function parse_graph(clip)
                                         TransitionWhen = tAttrs.TransitionWhen,
                                         Interruptible = tAttrs.Interruptible,
                                         CanTransitionToSelf = tAttrs.CanTransitionToSelf,
+                                        AtEnd = tAttrs.AtEnd,
+                                        After = tAttrs.After,
                                     })
                                 end
                             end
@@ -1094,9 +1124,60 @@ local function parse_graph(clip)
                     path.states = states
                     path.transitions = transitions
                 end
+            elseif node.NodeType == Enum.AnimationNodeType.Blend1DNode
+                or node.NodeType == Enum.AnimationNodeType.Blend2DNode then
+                -- Each wire says where on the line or the plane its pose is.
+                local inputs = {}
+                for _, wire in poses(node) do
+                    local at = wire:GetAttribute("Position")
+                    local x, y = 0, 0
+                    if type(at) == "number" then x = at elseif typeof(at) == "Vector2" then x, y = at.X, at.Y end
+                    local pose = {speeds = path.speeds and table.clone(path.speeds)}
+                    ok = parse_node(wire.Value, pose, depth + 1)
+                    if not ok then break end
+                    table.insert(inputs, {x = x, y = y, input = pose})
+                end
+                if ok and #inputs > 0 then
+                    bind(attrs, "X")
+                    bind(attrs, "Y")
+                    path.kind, path.inputs = "BlendNode", inputs
+                    for _, key in {"X", "XBinding", "XExpr", "Y", "YBinding", "YExpr", "Smoothing", "InStep"} do
+                        path[key] = attrs[key]
+                    end
+                end
+            elseif node.NodeType == Enum.AnimationNodeType.SelectNode then
+                -- A state machine that is always in the state asked for: the
+                -- pins True and False, or 1, 2, 3 in their order.
+                local states, transitions = {}, {}
+                local asked = attrs.SelectedExpr or attrs.Selected
+                if type(asked) == "string" then
+                    asked = string.match(asked, "^param::(.+)$") or asked
+                else
+                    asked = tostring(if asked == nil then 1 else asked)
+                end
+                for i, wire in poses(node) do
+                    local pose = {speeds = path.speeds and table.clone(path.speeds)}
+                    ok = parse_node(wire.Value, pose, depth + 1)
+                    if not ok then break end
+                    states[i] = {name = wire.Name, input = pose}
+                    table.insert(transitions, {
+                        to = i,
+                        Duration = attrs.Duration,
+                        ConditionExpr = if wire.Name == "True" then asked
+                            elseif wire.Name == "False" then "not (" .. asked .. ")"
+                            else "(" .. asked .. ") == " .. (tonumber(wire.Name) or i),
+                    })
+                end
+                if ok and #states > 0 then
+                    path.kind, path.states, path.transitions = "StateMachineNode", states, transitions
+                    path.entry, path.settles = 1, true
+                end
             else
                 local first, second
-                if node.NodeType == Enum.AnimationNodeType.OverNode then
+                local bones = nil
+                if node.NodeType == Enum.AnimationNodeType.MaskNode then
+                    first, second, bones = "Base", "Layer", attrs.Bones or ""
+                elseif node.NodeType == Enum.AnimationNodeType.OverNode then
                     first, second = "Base", "Over"
                 elseif node.NodeType == Enum.AnimationNodeType.AddNode then
                     first, second = "Base", "Additive"
@@ -1107,7 +1188,8 @@ local function parse_graph(clip)
                 end
                 bind(attrs, "Weight")
                 path.kind, path.Weight, path.WeightBinding, path.WeightExpr =
-                    node.NodeType.Name, attrs.Weight, attrs.WeightBinding, attrs.WeightExpr
+                    if bones then "OverNode" else node.NodeType.Name, attrs.Weight, attrs.WeightBinding, attrs.WeightExpr
+                path.Bones = bones
                 path.first = {speeds = path.speeds}
                 path.second = {speeds = path.speeds and table.clone(path.speeds)}
                 if second_first(node, first, second) then
@@ -1172,11 +1254,46 @@ local function parse_sequence(kfs)
     return { joints = joints, frames = frames, facs = facs, length = length, loop = kfs.Loop, priority = kfs.Priority, numbers_linear = numbers_linear }
 end
 
+-- A graph kept in the place plays by its GraphId, wherever it is moved to:
+-- renge://graph/<GraphId>. Both sides look for it themselves. Each has one of
+-- its own when a game starts (renge-core's anim_graph.rs `ensure_ids`).
+local GRAPH_ADDRESS = "renge://graph/"
+local function find_graph(id)
+    local guid = string.sub(id, #GRAPH_ADDRESS + 1)
+    if guid == "" then return nil end
+    for _, name in {"ReplicatedStorage", "StarterPlayer", "Workspace", "ServerStorage"} do
+        local ok, place = pcall(game.GetService, game, name)
+        if ok and place then
+            for _, found in place:GetDescendants() do
+                if found:IsA("AnimationGraphDefinition") and found:GetAttribute("GraphId") == guid then return found end
+            end
+        end
+    end
+    return nil
+end
+-- The Animation that plays `graph`.
+local function graph_animation(graph)
+    local id = graph:GetAttribute("GraphId")
+    local found = type(id) == "string" and id ~= "" and find_graph(GRAPH_ADDRESS .. id)
+    if found ~= graph and (found or type(id) ~= "string" or id == "") then
+        -- (made by a script, or a copy of another)
+        id = game:GetService("HttpService"):GenerateGUID(false)
+        graph:SetAttribute("GraphId", id)
+        found = find_graph(GRAPH_ADDRESS .. id)
+    end
+    local anim = Instance.new("Animation")
+    anim.Name, anim.AnimationId = graph.Name, GRAPH_ADDRESS .. id
+    -- One that is nowhere in the place is known by its address too.
+    if not found then registered[anim.AnimationId] = graph end
+    return anim
+end
+
 -- The sequence for an AnimationId: parsed, nil + true while its asset is
 -- still downloading, or nil when it can't be had.
 local function load_sequence(id)
     if sequences[id] ~= nil then return sequences[id] or nil end
     local kfs = registered[id]
+    if not kfs and string.sub(id, 1, #GRAPH_ADDRESS) == GRAPH_ADDRESS then kfs = find_graph(id) end
     local owned_model = nil
     local temporary = string.find(id, "renge://", 1, true)
     local n = tonumber(string.match(id, "(%d+)%s*$"))
@@ -1331,6 +1448,7 @@ local function validate_anim_id(uri, for_load)
         if (__rs_anim_registered and __rs_anim_registered(uri))
             or string.sub(uri, 1, 12) == "renge://kfs/"
             or string.sub(uri, 1, 13) == "renge://clip/"
+            or string.sub(uri, 1, 14) == "renge://graph/"
             or string.sub(uri, 1, 15) == "renge://import/"
             or string.sub(uri, 1, 19) == "renge://animations/"
         then
@@ -1345,6 +1463,9 @@ end
 __rs_validate_anim_id = validate_anim_id
 
 function M.LoadAnimation(self, anim)
+    if typeof(anim) == "Instance" and anim:IsA("AnimationGraphDefinition") then
+        anim = graph_animation(anim)
+    end
     if typeof(anim) ~= "Instance" or not anim:IsA("Animation") then
         error("LoadAnimation requires an Animation object", 2)
     end

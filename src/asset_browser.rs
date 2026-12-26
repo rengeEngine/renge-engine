@@ -3,7 +3,7 @@
 //! brought in as they appear there, looked at here, dragged into the scene,
 //! and what the game uses follows every change made to them elsewhere.
 
-mod look;
+pub(crate) mod look;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;

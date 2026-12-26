@@ -10613,6 +10613,20 @@
                         "Animation"
                     ],
                     "MemberType": "Function",
+                    "Name": "GetActiveStates",
+                    "Parameters": [],
+                    "ReturnType": {
+                        "Category": "Group",
+                        "Name": "Array"
+                    },
+                    "Security": "None",
+                    "ThreadSafety": "Unsafe"
+                },
+                {
+                    "Capabilities": [
+                        "Animation"
+                    ],
+                    "MemberType": "Function",
                     "Name": "GetDebugData",
                     "Parameters": [
                     ],

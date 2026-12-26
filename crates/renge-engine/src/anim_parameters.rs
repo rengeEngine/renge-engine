@@ -4,6 +4,7 @@
 use mlua::Value;
 use renge_core::mech::{
     ATTRIBUTE_NAME_MAX, GRAPH_PARAM_ASSERT, GRAPH_PARAM_LIMIT, GRAPH_PARAM_MAX, GRAPH_PARAM_SEND_HZ,
+    GRAPH_STATES_LIMIT,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -39,41 +40,60 @@ type Entries = Vec<(String, Parameter)>;
 #[serde(transparent)]
 pub struct GraphParams(Option<Arc<Overrides>>);
 
+/// The state a state machine is in, and a count of the states it entered.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct MachineState(pub u8, pub u8);
+
+/// What was set, then the state of each machine.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
-struct Overrides(Entries);
+struct Overrides(Entries, Vec<MachineState>);
 
 impl<'de> Deserialize<'de> for Overrides {
     fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
         use serde::de::{Error, SeqAccess, Visitor};
 
-        struct ReadOverrides;
-        impl<'de> Visitor<'de> for ReadOverrides {
-            type Value = Overrides;
+        /// At most this many of something: no more is read than is allowed.
+        struct Few<T, const MAX: usize>(Vec<T>);
+        impl<'de, T: Deserialize<'de>, const MAX: usize> Deserialize<'de> for Few<T, MAX> {
+            fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+                struct Read<T, const MAX: usize>(std::marker::PhantomData<T>);
+                impl<'de, T: Deserialize<'de>, const MAX: usize> Visitor<'de> for Read<T, MAX> {
+                    type Value = Few<T, MAX>;
 
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a bounded, sorted graph parameter snapshot")
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                let mut entries = Entries::new();
-                while let Some((key, value)) = seq.next_element::<(String, Parameter)>()? {
-                    if entries.len() == GRAPH_PARAM_LIMIT
-                        || key.is_empty()
-                        || key.len() > ATTRIBUTE_NAME_MAX
-                        || entries.last().is_some_and(|(prev, _)| prev >= &key)
-                        || matches!(value, Parameter::Number(n) if !(n as f32).is_finite())
-                    {
-                        return Err(A::Error::custom("invalid animation graph parameters"));
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        write!(f, "at most {MAX}")
                     }
-                    entries.push((key, value));
+
+                    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                        let mut out = Vec::new();
+                        while let Some(v) = seq.next_element()? {
+                            if out.len() == MAX {
+                                return Err(A::Error::custom("too many in an animation graph snapshot"));
+                            }
+                            out.push(v);
+                        }
+                        Ok(Few(out))
+                    }
                 }
-                if entries.is_empty() {
-                    return Err(A::Error::custom("empty animation graph snapshot"));
-                }
-                Ok(Overrides(entries))
+                de.deserialize_seq(Read(std::marker::PhantomData))
             }
         }
-        de.deserialize_seq(ReadOverrides)
+
+        let (Few(entries), Few(states)) =
+            <(Few<(String, Parameter), GRAPH_PARAM_LIMIT>, Few<MachineState, GRAPH_STATES_LIMIT>)>::deserialize(de)?;
+        let bad = entries.iter().enumerate().any(|(i, (key, value))| {
+            key.is_empty()
+                || key.len() > ATTRIBUTE_NAME_MAX
+                || (i > 0 && entries[i - 1].0 >= *key)
+                || matches!(value, Parameter::Number(n) if !(*n as f32).is_finite())
+        });
+        if bad {
+            return Err(D::Error::custom("invalid animation graph parameters"));
+        }
+        if entries.is_empty() && states.is_empty() {
+            return Err(D::Error::custom("empty animation graph snapshot"));
+        }
+        Ok(Overrides(entries, states))
     }
 }
 
@@ -94,6 +114,16 @@ impl GraphParams {
 
     pub(crate) fn entries(&self) -> &[(String, Parameter)] {
         self.0.as_deref().map_or(&[], |p| p.0.as_slice())
+    }
+
+    pub(crate) fn states(&self) -> &[MachineState] {
+        self.0.as_deref().map_or(&[], |p| p.1.as_slice())
+    }
+
+    pub(crate) fn set_states(&mut self, states: Vec<MachineState>) {
+        if self.states() != states {
+            Arc::make_mut(self.0.get_or_insert_with(Default::default)).1 = states;
+        }
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<Parameter> {
@@ -134,6 +164,11 @@ pub(crate) struct GraphUpdates {
 impl GraphUpdates {
     pub fn record(&mut self, name: &str, value: Parameter) {
         self.current.set(name, value);
+        self.dirty = self.current != self.published;
+    }
+
+    pub fn record_states(&mut self, states: Vec<MachineState>) {
+        self.current.set_states(states);
         self.dirty = self.current != self.published;
     }
 
@@ -209,17 +244,26 @@ mod tests {
             serde_json::from_slice::<GraphParams>(&bytes).unwrap(),
             params
         );
+        let mut states = GraphParams::default();
+        states.set_states(vec![MachineState(2, 7)]);
+        let sent = serde_json::to_vec(&states).unwrap();
+        assert_eq!(serde_json::from_slice::<GraphParams>(&sent).unwrap().states(), [MachineState(2, 7)]);
         let mut oversized = params.entries().to_vec();
         oversized.push(("Z".to_string(), Parameter::Number(4.0)));
+        let oversized = (oversized, Vec::<MachineState>::new());
         assert!(
             serde_json::from_slice::<GraphParams>(&serde_json::to_vec(&oversized).unwrap())
                 .is_err()
         );
+        let many = vec![MachineState(1, 2); GRAPH_STATES_LIMIT + 1];
+        let many = serde_json::to_string(&(Entries::new(), many)).unwrap();
         for bad in [
-            r#"[["Rate",{"Number":1e250}]]"#,
-            r#"[["Rate",{"Bool":true}],["Rate",{"Bool":false}]]"#,
-            r#"[["",{"Bool":false}]]"#,
-            r#"[["Rate",{"String":"wrong"}]]"#,
+            r#"[[["Rate",{"Number":1e250}]],[]]"#,
+            r#"[[["Rate",{"Bool":true}],["Rate",{"Bool":false}]],[]]"#,
+            r#"[[["",{"Bool":false}]],[]]"#,
+            r#"[[["Rate",{"String":"wrong"}]],[]]"#,
+            "[[],[]]",
+            &many,
         ] {
             assert!(serde_json::from_str::<GraphParams>(bad).is_err(), "{bad}");
         }

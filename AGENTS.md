@@ -60,6 +60,8 @@ The rest of `docs/`:
   animations, stored with the place.
 - [docs/ANIMATION.md](docs/ANIMATION.md): the player model, the built-in
   animations and how to give players your own.
+- [docs/ANIMATION-GRAPH.md](docs/ANIMATION-GRAPH.md): graphs that mix animations and
+  say which plays when, and the window for them.
 - [docs/MOVEMENT.md](docs/MOVEMENT.md): how players run, jump, strafe and surf,
   and the settings for it.
 - [docs/CLASSES.md](docs/CLASSES.md): `class` in scripts.

@@ -18,6 +18,9 @@ them too. Walking, running and sprinting have a `Speed` attribute: how many
 studs a second the clip covers, so that feet don't slide. The folder's `Color`
 attribute is the players' colour.
 
+To mix animations instead of changing from one to the next, have the players
+move by an [animation graph](ANIMATION-GRAPH.md).
+
 ## Playing one yourself
 
 ```lua

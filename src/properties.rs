@@ -1713,6 +1713,16 @@ impl Editor {
                 if class == "Shader" {
                     self.shader_code_row(ui, first);
                 }
+                if class == renge_core::anim_graph::CLASS {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(8.0);
+                        if ui.button("Open graph").clicked() {
+                            self.open_animation_graph(Some(first));
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
                 self.haze_row(ui);
                 let mut p = Painter { ui, width, x0 };
                 for cat in &cats {

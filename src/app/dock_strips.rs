@@ -20,6 +20,7 @@ fn glyph(tab: Tab) -> &'static str {
         Tab::Bytecode => "file-code",
         Tab::Docs => "book",
         Tab::AvatarSettings => "user-cog",
+        Tab::AnimationGraph => "sitemap",
         Tab::ControllerEmulator => "device-gamepad-2",
         Tab::Profiler => "chart-bar",
         _ => "puzzle",

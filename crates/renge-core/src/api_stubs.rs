@@ -15,7 +15,7 @@ pub struct Stub {
     pub default: &'static str,
 }
 
-pub static STUBS: [Stub; 7480] = [
+pub static STUBS: [Stub; 7481] = [
     Stub { class: "Object", member: "ClassName", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "className", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "GetPropertyChangedSignal", kind: Kind::Function, read_only: false, default: "@signal" },
@@ -425,6 +425,7 @@ pub static STUBS: [Stub; 7480] = [
     Stub { class: "AnimationTrack", member: "WeightTarget", kind: Kind::Property, read_only: true, default: "0" },
     Stub { class: "AnimationTrack", member: "AdjustSpeed", kind: Kind::Function, read_only: false, default: "nil" },
     Stub { class: "AnimationTrack", member: "AdjustWeight", kind: Kind::Function, read_only: false, default: "nil" },
+    Stub { class: "AnimationTrack", member: "GetActiveStates", kind: Kind::Function, read_only: false, default: "{}" },
     Stub { class: "AnimationTrack", member: "GetDebugData", kind: Kind::Function, read_only: false, default: "{}" },
     Stub { class: "AnimationTrack", member: "GetInternalDebugData", kind: Kind::Function, read_only: false, default: "{}" },
     Stub { class: "AnimationTrack", member: "GetMarkerReachedSignal", kind: Kind::Function, read_only: false, default: "@signal" },

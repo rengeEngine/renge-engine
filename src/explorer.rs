@@ -1057,6 +1057,8 @@ impl Editor {
         if resp.double_clicked() {
             if matches!(class.as_str(), "Script" | "LocalScript" | "ModuleScript" | "Shader") {
                 actions.push(RowAction::OpenScript(r));
+            } else if class == renge_core::anim_graph::CLASS {
+                self.open_animation_graph(Some(r));
             } else {
                 actions.push(RowAction::StartRename(r));
             }

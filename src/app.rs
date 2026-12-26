@@ -69,6 +69,8 @@ pub enum Tab {
     Docs,
     /// Studio's Character Settings (File > Character Settings).
     AvatarSettings,
+    /// Boxes and wires that mix animations: src/anim_graph.
+    AnimationGraph,
     /// Studio's Terrain Editor (Home / View > Terrain Editor).
     TerrainEditor,
     /// Studio's Toolbox (Home / View > Toolbox): src/toolbox.
@@ -113,6 +115,7 @@ impl Tab {
             Tab::Bytecode => "Bytecode",
             Tab::Docs => "Docs",
             Tab::AvatarSettings => "Character Settings",
+            Tab::AnimationGraph => "Animation Graph",
             Tab::TerrainEditor => "Terrain Editor",
             Tab::Toolbox => "Toolbox",
             Tab::AssetManager if renge_account::standalone::STANDALONE => "Assets",
@@ -345,6 +348,7 @@ pub struct Editor {
     pub cloud: crate::cloud_ui::CloudUi,
     pub(crate) custom_assets: crate::custom_assets_ui::CustomAssetsUi,
     pub(crate) asset_browser: crate::asset_browser::AssetBrowser,
+    pub(crate) graph_window: crate::anim_graph::GraphWindow,
     pub steam: crate::steam_ui::SteamUi,
     /// File > Export Game (src/export_game.rs).
     pub(crate) export: crate::export_game::ExportUi,
@@ -845,6 +849,7 @@ impl RengeApp {
             cloud: crate::cloud_ui::CloudUi::new(),
             custom_assets: Default::default(),
             asset_browser: Default::default(),
+            graph_window: Default::default(),
             steam: Default::default(),
             export: Default::default(),
             camera_state: Default::default(),
@@ -2698,6 +2703,9 @@ impl Editor {
     }
 
     pub fn duplicate(&mut self) {
+        if self.graph_edit(true) {
+            return;
+        }
         let sel = self.game.doc.selection.clone();
         // Commit the motion so far before Duplicate's own undo step. Keep the
         // pointer geometry, but transfer the active targets to the copies.
@@ -2727,6 +2735,9 @@ impl Editor {
     }
 
     pub fn delete(&mut self) {
+        if self.graph_edit(false) {
+            return;
+        }
         let sel = self.game.doc.selection.clone();
         let n = self.game.doc.remove(&sel);
         if n == 0 && !sel.is_empty() {
@@ -4321,6 +4332,7 @@ impl TabViewer for Viewer<'_> {
             Tab::Bytecode => self.ed.bytecode_panel_ui(ui),
             Tab::Docs => self.ed.docs.ui(ui),
             Tab::AvatarSettings => self.ed.character_settings_ui(ui),
+            Tab::AnimationGraph => self.ed.animation_graph_ui(ui),
             Tab::TerrainEditor => self.ed.terrain_editor_ui(ui),
             Tab::Plugin(n) => self.ed.plugin_widget_ui(ui, *n),
             Tab::Addon(id) => self.ed.addon_panel_ui(ui, id),
@@ -5440,7 +5452,7 @@ impl RengeApp {
             for t in popped {
                 if self.dock.find_tab(&t).is_none()
                     && native_tab_enabled(t, &self.ed)
-                    && !matches!(t, Tab::AvatarSettings | Tab::TerrainEditor | Tab::Toolbox | Tab::AssetManager | Tab::FileSync | Tab::Assistant | Tab::Generator | Tab::ControllerEmulator | Tab::Bytecode)
+                    && !matches!(t, Tab::AvatarSettings | Tab::AnimationGraph | Tab::TerrainEditor | Tab::Toolbox | Tab::AssetManager | Tab::FileSync | Tab::Assistant | Tab::Generator | Tab::ControllerEmulator | Tab::Bytecode)
                 {
                     crate::panels::place(&mut self.dock, t, &self.panels.homes);
                 }
@@ -5834,6 +5846,7 @@ impl RengeApp {
             (Tab::Bytecode, "Bytecode"),
             (Tab::Docs, "Docs"),
             (Tab::AvatarSettings, "Character Settings"),
+            (Tab::AnimationGraph, "Animation Graph"),
             (Tab::TerrainEditor, "Terrain Editor"),
             (Tab::Toolbox, "Toolbox"),
             (Tab::AssetManager, Tab::AssetManager.title()),
@@ -5847,6 +5860,9 @@ impl RengeApp {
         .filter(|(t, _)| self.panels.locate(&self.dock, t).is_some())
         .map(|(_, n)| n)
         .collect();
+        if !self.ed.ui.panels_open.contains("Animation Graph") {
+            self.ed.rest_animation_graph();
+        }
         if self.ed.avatar_settings_open {
             self.ed.ui.panels_open.insert("Character Settings");
         }

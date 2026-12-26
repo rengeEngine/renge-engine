@@ -10,7 +10,7 @@ use rbx_dom_weak::{ustr, InstanceBuilder};
 use crate::app::Editor;
 use renge_core::doc::Document;
 use renge_core::source_move::{self, SourceMove};
-use renge_core::{character, default_scripts, mech};
+use renge_core::{anim_graph, character, default_scripts, mech};
 use renge_engine::theme;
 
 /// What each slot is for, in the order shown.
@@ -260,6 +260,8 @@ impl Editor {
                 }
             });
             ui.add_space(4.0);
+            self.player_graph_row(ui);
+            ui.add_space(4.0);
             let own = own_animations(&self.game.doc);
             let mut change: Option<(&str, Option<Choice>, Option<f64>)> = None;
             // Everything but the buttons below scrolls, in a low window.
@@ -349,6 +351,30 @@ impl Editor {
             ui.add_space(6.0);
             ui.label(RichText::new("Stop the game to change these.").small().color(theme::text_dim()));
         }
+    }
+}
+
+impl Editor {
+    /// The graph the players move by, in place of the animations below.
+    fn player_graph_row(&mut self, ui: &mut egui::Ui) {
+        let now = default_scripts::character_graph(&self.game.doc);
+        ui.horizontal(|ui| {
+            ui.label("Animations").on_hover_text("One for each thing they do, or an animation graph that mixes them");
+            let shown = now.map_or_else(|| "One for each below".into(), |g| anim_graph::name(&self.game.doc, g));
+            let mut to = now;
+            egui::ComboBox::from_id_salt("character_graph").selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut to, None, "One for each below");
+                for g in anim_graph::graphs(&self.game.doc) {
+                    ui.selectable_value(&mut to, Some(g), anim_graph::name(&self.game.doc, g));
+                }
+            });
+            if to != now {
+                anim_graph::use_for_players(&mut self.game.doc, to);
+            }
+            if ui.button(if now.is_some() { "Open graph" } else { "Graph…" }).clicked() {
+                self.open_animation_graph(now);
+            }
+        });
     }
 }
 

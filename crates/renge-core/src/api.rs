@@ -413,7 +413,8 @@ mod tests {
         assert_eq!(api.classes.len(), 970 + 2 + services.len());
         // and PVInstance.DrawInFront (in_front.rs), Lighting's four (auto_exposure.rs)
         assert_eq!(api.count(Property, false), 3909 + own + 3 + 1 + 4);
-        assert_eq!(api.count(Function, false), 3725);
+        // and AnimationTrack:GetActiveStates (anim_graph.rs)
+        assert_eq!(api.count(Function, false), 3725 + 1);
         assert_eq!(api.count(Event, false), 871);
         let (decl, m) = api.lookup("Part", "Anchored").unwrap();
         assert_eq!(decl, "BasePart");

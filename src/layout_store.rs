@@ -34,6 +34,7 @@ pub enum SavedTab {
     Drafts,
     Bytecode,
     AvatarSettings,
+    AnimationGraph,
     TerrainEditor,
     AnimationEditor,
     Toolbox,
@@ -58,6 +59,7 @@ impl SavedTab {
             Tab::Bytecode => SavedTab::Bytecode,
             Tab::Docs => SavedTab::Docs,
             Tab::AvatarSettings => SavedTab::AvatarSettings,
+            Tab::AnimationGraph => SavedTab::AnimationGraph,
             Tab::TerrainEditor => SavedTab::TerrainEditor,
             Tab::Toolbox => SavedTab::Toolbox,
             Tab::AssetManager => SavedTab::AssetManager,
@@ -84,6 +86,7 @@ impl SavedTab {
             SavedTab::Bytecode => Tab::Bytecode,
             SavedTab::Docs => Tab::Docs,
             SavedTab::AvatarSettings => Tab::AvatarSettings,
+            SavedTab::AnimationGraph => Tab::AnimationGraph,
             SavedTab::TerrainEditor => Tab::TerrainEditor,
             SavedTab::AnimationEditor => return None,
             // (a layout saved before these went)

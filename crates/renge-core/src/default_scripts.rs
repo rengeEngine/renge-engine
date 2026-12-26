@@ -1315,6 +1315,7 @@ pub const PLAYER_SLOTS: &[(&str, &[&str])] = &[
 /// StarterPlayer: an Animation for each slot it changes, under the slot's
 /// name, and the body's colour in the attribute Color.
 pub const CHARACTER_SETTINGS: &str = "Character";
+pub const CHARACTER_GRAPH: &str = "Graph";
 
 pub fn character_settings(doc: &Document) -> Option<Ref> {
     let sp = child_named(doc, doc.dom.root_ref(), "StarterPlayer")?;
@@ -1332,11 +1333,27 @@ pub fn character_color(doc: &Document) -> Option<[u8; 3]> {
     }
 }
 
+/// The animation graph the place's characters move by, if it chose one:
+/// `StarterPlayer.Character.Graph`, an ObjectValue.
+pub fn character_graph(doc: &Document) -> Option<Ref> {
+    let asked = child_named(doc, character_settings(doc)?, CHARACTER_GRAPH)?;
+    match doc.prop(asked, "Value")? {
+        Variant::Ref(r) => Some(r).filter(|r| doc.class_of(*r).is_some_and(|c| c == "AnimationGraphDefinition")),
+        _ => None,
+    }
+}
+
 /// Puts the place's animations in an Animate's slots.
 fn use_character_settings(doc: &mut Document, animate: Ref) {
     let Some(settings) = character_settings(doc) else { return };
     let children = |doc: &Document, r: Ref| doc.dom.get_by_ref(r).map(|i| i.children().to_vec()).unwrap_or_default();
     let mut cleared = HashSet::new();
+    // A graph of the place's own instead of all the slots.
+    if let Some(graph) = character_graph(doc) {
+        let mut asked = InstanceBuilder::new("ObjectValue").with_name(CHARACTER_GRAPH);
+        asked.add_property("Value", Variant::Ref(graph));
+        doc.dom.insert(animate, asked);
+    }
     for chosen in children(doc, settings) {
         let Some(i) = doc.dom.get_by_ref(chosen).filter(|i| i.class == "Animation") else { continue };
         let Some(slot) = child_named(doc, animate, &i.name) else { continue };

@@ -115,8 +115,13 @@ pub fn draw(solid: &Solid, yaw: f32, n: usize) -> ColorImage {
 
 /// The player `t` seconds into a clip.
 pub fn posed(clip: &Clip, t: f32) -> Solid {
+    player(&clip.pose(t))
+}
+
+/// The player with its bones like this.
+pub fn player(pose: &[Xform]) -> Solid {
     let color = mech::PLAYER_COLOR.map(|c| c as f32 / 255.0);
-    let corners = pose::skinned(&clip.pose(t));
+    let corners = pose::skinned(pose);
     let triangles = corners.chunks_exact(3).map(|c| Triangle { corners: [c[0], c[1], c[2]], color, picture: None }).collect();
     Solid { middle: Vec3::new(0.0, 2.7, 0.0), reach: 3.2, triangles, pictures: Vec::new() }
 }

@@ -2889,6 +2889,7 @@ impl Document {
         let mut map = rustc_hash::FxHashMap::with_capacity_and_hasher(raw_map.len() + 1, Default::default());
         map.insert(root.referent(), new_root);
         map.extend(raw_map);
+        crate::anim_graph::ensure_ids(&mut dom);
         let mut doc = Self::from_dom(dom, DocKind::Place, self.path.clone(), title);
         doc.cloud = self.cloud.clone();
         (doc, map)
@@ -2915,6 +2916,7 @@ impl Document {
         }
         let path = self.path.take();
         let cloud = self.cloud.take();
+        crate::anim_graph::ensure_ids(&mut self.dom);
         let mut doc = Self::from_dom(self.dom, DocKind::Place, path, title);
         doc.cloud = cloud;
         doc

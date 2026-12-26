@@ -254,6 +254,7 @@ Use `cargo check --workspace --all-targets` and `cargo test --workspace` to chec
 | `crates/renge-core/src/particle_pictures.rs` | the pictures particles, Fire, Smoke, Sparkles, Explosion and ForceField use (`assets/particles`, drawn by `tools/particles/build.py`) |
 | `crates/renge-core/src/source_move.rs`, `crates/renge-physics/src/humanoid.rs` | how characters move: the Source-style running, strafing and surfing with its settings, and the state machine and forces it is part of ([MOVEMENT.md](MOVEMENT.md)) |
 | `crates/renge-core/src/asset_folder.rs`, `src/asset_browser.rs` | the asset folder beside a place: noticing, importing and replacing files; the Assets panel |
+| `crates/renge-core/src/anim_graph.rs`, `crates/renge-engine/src/domains/anim_graph.rs`, `crates/renge-engine/src/graph_preview.rs`, `src/anim_graph/` | animation graphs: kept in a place, played, played on their own for a picture, and their window ([ANIMATION-GRAPH.md](ANIMATION-GRAPH.md)) |
 | `crates/renge-core/src/skeleton_fit.rs`, `crates/renge-core/src/pose.rs` | fitting imported human animations to the player; posing it without a game, for pictures |
 | `crates/renge-engine/src/rig.rs`, `crates/renge-engine/src/avatar.rs` | posing from Bone and Motor6D Transforms, states; characters in older places built of six or fifteen parts |
 | `crates/renge-core/src/authority.rs` | Workspace.AuthorityMode: the five settings Server needs, set together in Properties and forced on in Play |

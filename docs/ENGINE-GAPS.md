@@ -31,7 +31,7 @@ and `crates/renge-engine/src/stubs.rs` answers with them.
 
 | Area | What is missing |
 |---|---|
-| Animation | State machines and general expressions in animation graphs, and sending a whole graph's state to other players. Precise weights for each channel when fitting a clip to another skeleton |
+| Animation | Animation graphs with server authority on, and for a player who joins late. Fitting feet to slopes and stairs. Precise weights for each channel when fitting a clip to another skeleton |
 | Meshes and pictures made by scripts | Limits on memory in Team Create |
 | Video | Playing on Windows hasn't been tried; where a sound seems to come from is an estimate |
 | Screen GUIs | `UIBlur` works on ScreenGuis only, not in a CanvasGroup or on a SurfaceGui, and is behind a beta switch |

@@ -58,12 +58,15 @@ impl ParamTable {
         for pair in defaults.pairs::<String, Value>() {
             let Ok((name, value)) = pair else { continue };
             let Some(val) = ExprVal::from_lua(&value) else { continue };
-            let idx = table.values.len();
-            table.indices.insert(name, idx);
-            table.types.push(val.ty());
-            table.values.push(val);
+            table.add(&name, val);
         }
         table
+    }
+
+    pub(super) fn add(&mut self, name: &str, val: ExprVal) {
+        self.indices.insert(name.to_owned(), self.values.len());
+        self.types.push(val.ty());
+        self.values.push(val);
     }
 
     pub(super) fn slot(&self, name: &str) -> Option<(usize, ExprType)> {

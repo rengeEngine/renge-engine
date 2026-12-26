@@ -1702,6 +1702,8 @@ impl Editor {
                         self.rb(ui, "accessible", "Setup", "avatar_setup", setup_on, a);
                     }
                     divider(ui);
+                    let graph_on = self.action_state("animation_graph").1 == Some(true);
+                    self.rb(ui, "sitemap", "Graph", "animation_graph", graph_on, a);
                     let bee_on = self.action_state("bee_animate").1 == Some(true);
                     self.rb(ui, "rs-bee-animate", "Clip Editor+", "bee_animate", bee_on, a);
                 }
@@ -2141,6 +2143,7 @@ impl Editor {
                     format!("{label}: disabled in Manage Plugins")
                 }
             }
+            "animation_graph" => format!("{label}: unavailable right now"),
             "asset_manager" | "command_bar" | "bee_animate" => format!("{label}: disabled in Manage Plugins"),
             "clip_editor" => {
                 if self.builtin_tools.use_classic(BuiltinTool::AnimationEditor) {
@@ -3219,6 +3222,7 @@ mod tests {
             ("terrain_editor", "Terrain"),
             ("asset_manager", "Assets"),
             ("character", "Character"),
+            ("animation_graph", "Animation Graph"),
             ("bee_animate", "Clip Editor+"),
             ("clip_editor", "Legacy Clip Editor"),
             ("command_bar", "Command"),

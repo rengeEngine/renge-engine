@@ -36,6 +36,7 @@ use renge_core::doc::{Mark, Marks, Reader};
 
 #[path = "anim_graph.rs"]
 mod anim_graph;
+pub use anim_graph::{formula_ok, ActiveState};
 use anim_graph::{Composition, GraphPlayback};
 use crate::anim_replicate::GraphParams;
 
@@ -101,6 +102,8 @@ struct BoundJoint {
     instance: Ref,
     /// Flat clips carry only a target name. Keep their existing last-match rule.
     unqualified: bool,
+    /// What it moves and everything above that, for layers on part of a body.
+    line: Vec<Ustr>,
 }
 
 impl BoundJoint {
@@ -1865,9 +1868,9 @@ fn joints_of(lua: &Lua, rig: Ref) -> mlua::Result<RigBindings> {
             // If an enabled duplicate exists for this channel, drop any earlier disabled ones
             // while keeping all enabled Motor6Ds with the same endpoint names.
             out.retain(|b| b.name != name || renge_core::body::joint_enabled(d, b.instance));
-            out.push(BoundJoint { name, instance: i.referent(), unqualified: true });
+            out.push(BoundJoint { name, instance: i.referent(), unqualified: true, line: Vec::new() });
         } else if !out.iter().any(|b| b.name == name && renge_core::body::joint_enabled(d, b.instance)) {
-            out.push(BoundJoint { name, instance: i.referent(), unqualified: true });
+            out.push(BoundJoint { name, instance: i.referent(), unqualified: true, line: Vec::new() });
         }
     }
     // A skinned rig targets every Bone by (parent.Name, bone.Name), even when a
@@ -1889,7 +1892,18 @@ fn joints_of(lua: &Lua, rig: Ref) -> mlua::Result<RigBindings> {
         note_hierarchy(i.referent(), &mut dependencies);
         let parent = d.dom.get_by_ref(i.parent()).map_or("", |p| p.name.as_str());
         let name = (ustr(parent), ustr(&i.name));
-        out.push(BoundJoint { name, instance: i.referent(), unqualified: true });
+        out.push(BoundJoint { name, instance: i.referent(), unqualified: true, line: Vec::new() });
+    }
+    let above: rustc_hash::FxHashMap<Ustr, Ustr> = out.iter().map(|b| (b.name.1, b.name.0)).collect();
+    for joint in &mut out {
+        joint.line = vec![joint.name.1, joint.name.0];
+        while let Some(up) = above.get(joint.line.last().expect("a name")) {
+            // (two of a name can make a ring)
+            if joint.line.contains(up) {
+                break;
+            }
+            joint.line.push(*up);
+        }
     }
     Ok(RigBindings { joints: Rc::new(out), face_controls: Rc::new(face_controls), root_part, dependencies })
 }
@@ -2094,7 +2108,7 @@ fn write_facs(lua: &Lua, face_controls: &[Ref], tracks_list: &[PoseTrack]) -> ml
         let sample = |t: &PoseTrack| {
             Ok::<_, std::convert::Infallible>(t.seq.facs.get(&key).map(|keys| sample_float_keys(keys, t.time)))
         };
-        for (tr, value) in composed(tracks_list, |t| t.composition, sample, Composition::scalar) {
+        for (tr, value) in composed(tracks_list, |t| t.composition.clone(), sample, Composition::scalar) {
             if let Ok(Some(v)) = value {
                 samples.push((tr.rank, v, tr.weight));
             }
@@ -2381,7 +2395,7 @@ fn evaluate_native_with(
                 Ok::<_, std::convert::Infallible>(cf)
             })
         };
-        for (track, value) in composed(tracks, |t| t.composition, sample, Composition::pose) {
+        for (track, value) in composed(tracks, |t| t.composition.clone(), sample, |c, a, b| c.joint_pose(&joint.line, a, b)) {
             if let Ok(Some(cf)) = value {
                 contributions.push((track.rank, cf, track.weight));
             }
@@ -2490,7 +2504,11 @@ pub fn step_animator(lua: &Lua, animator: Ref, dt: f64) -> mlua::Result<()> {
     // steps. Give each invocation one clip-loading budget. During Play
     // all Animators still draw from the same global frame allowance.
     if world(lua)?.mode == RunMode::Edit {
-        tracks(lua).load_ms = 0.0;
+        let mut t = tracks(lua);
+        t.load_ms = 0.0;
+        // (nothing else counts them there, and a clip arrives a step after
+        // it is first asked for)
+        t.steps += 1;
     }
     step_filtered(lua, Some(animator), dt)
 }
@@ -2761,7 +2779,7 @@ fn step_filtered(lua: &Lua, only_owner: Option<Ref>, dt: f64) -> mlua::Result<()
                 rank: t.rank,
                 time: t.time,
                 retargeter: t.retargeter.as_deref(),
-                composition: t.composition,
+                composition: t.composition.clone(),
             }));
             inputs.push((joints.as_slice(), start..native_tracks.len()));
         }
@@ -2831,7 +2849,7 @@ fn step_filtered(lua: &Lua, only_owner: Option<Ref>, dt: f64) -> mlua::Result<()
                         }
                     })
                 };
-                for (track, value) in composed(track_slice, |t| t.composition, sample, Composition::pose) {
+                for (track, value) in composed(track_slice, |t| t.composition.clone(), sample, |c, a, b| c.joint_pose(&joint.line, a, b)) {
                     if let Some(cf) = value? {
                         contributions.push((track.rank, cf, track.weight));
                     }
@@ -3016,11 +3034,28 @@ pub fn has_local_track(lua: &Lua, animator: Ref, asset_id: &str) -> bool {
     })
 }
 
+/// The states a track's graph is in.
+pub fn active_states(lua: &Lua, track: &Value) -> Vec<ActiveState> {
+    let t = tracks(lua);
+    let graph = me_ref(track).and_then(|r| t.all.get(&r)).and_then(|t| t.graph.as_ref());
+    graph.map_or_else(Vec::new, |g| g.active_states())
+}
+
+/// Whether all the clips of a track's graph are there.
+pub fn graph_ready(lua: &Lua, track: &Value) -> bool {
+    let t = tracks(lua);
+    let graph = me_ref(track).and_then(|r| t.all.get(&r)).and_then(|t| t.graph.as_ref());
+    graph.is_none_or(|g| g.pending_inputs().is_none())
+}
+
 pub(crate) fn graph_snapshot(lua: &Lua, r: Ref, id: &str, now: f64) -> GraphParams {
     tracks(lua).all.get_mut(&r)
         .and_then(|st| st.graph.as_mut())
         .filter(|node| node.graph_id == id)
-        .map(|node| node.updates.snapshot(now))
+        .map(|node| {
+            node.updates.record_states(node.machine_states());
+            node.updates.snapshot(now)
+        })
         .unwrap_or_default()
 }
 
@@ -3043,6 +3078,7 @@ pub(crate) fn receive_graph(
         let Some(graph) = st.seq.as_ref().and_then(|s| s.graph.as_ref()) else { return Ok(()) };
         graph.raw_get("defaults")?
     };
+    // (the values first: a fade can be as long as one of them)
     let Value::UserData(track) = me else { return Ok(()) };
     for (name, value) in snapshot.entries() {
         if previous.and_then(|p| p.get(name)) == Some(*value) {
@@ -3050,6 +3086,11 @@ pub(crate) fn receive_graph(
         }
         if let Some(v) = value.with_default(&defaults.raw_get(name.as_str())?) {
             mlua::ObjectLike::call_method::<()>(track, "SetParameter", (name.as_str(), v))?;
+        }
+    }
+    if !snapshot.states().is_empty() && previous.map(|p| p.states()) != Some(snapshot.states()) {
+        if let Some(node) = tracks(lua).all.get_mut(&r).and_then(|st| st.graph.as_mut()) {
+            node.follow(snapshot.states());
         }
     }
     Ok(())
@@ -3385,6 +3426,7 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     let g = lua.globals();
     g.set("__rs_track_new", lua.create_function(new_track)?)?;
     g.set("__rs_anim_graph", lua.create_function(anim_graph::parameters)?)?;
+    g.set("__rs_anim_states", lua.create_function(anim_graph::states)?)?;
     g.set("__rs_track_play", lua.create_function(play)?)?;
     g.set("__rs_track_stop", lua.create_function(stop)?)?;
     g.set("__rs_track_speed", lua.create_function(adjust_speed)?)?;

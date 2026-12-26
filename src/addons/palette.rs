@@ -147,6 +147,12 @@ const BUILTIN_PALETTE_SPECS: &[BuiltinPaletteSpec] = &[
         editor_action: false,
     },
     BuiltinPaletteSpec {
+        id: "animation_graph",
+        title: "Panel: Animation Graph",
+        description: "Toggle the Animation Graph panel",
+        editor_action: false,
+    },
+    BuiltinPaletteSpec {
         id: "terrain_editor",
         title: "Panel: Terrain Editor",
         description: "Toggle the Terrain Editor panel",

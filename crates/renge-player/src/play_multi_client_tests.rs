@@ -767,6 +767,136 @@ fn multi_client_graph_parameters_follow_the_owning_track_without_replay() {
     game.stop_play(&mut ());
 }
 
+/// A graph kept in the place: everyone sees the state its owner is in, also
+/// one that nothing it was told says any more, and also who joins later.
+#[test]
+fn multi_client_graph_states_follow_the_owner() {
+    let mut game = Game::new(None);
+    game.fixed_dt = Some(1.0 / 60.0);
+    game.start_play_multi_joined(2);
+    tick(&mut game, 12);
+    let make = r#"
+        local g = Instance.new("AnimationGraphDefinition")
+        g.Name = "Moves"
+        g:SetAttribute("Wave", false)
+        local function node(kind, clip)
+            local n = Instance.new("AnimationNodeDefinition", g)
+            n.NodeType = Enum.AnimationNodeType[kind]
+            if clip then n:SetAttribute("AnimationId", "renge://animations/" .. clip) end
+            return n
+        end
+        local function wire(to, pin, from)
+            local w = Instance.new("ObjectValue", to)
+            w.Name, w.Value = pin, from
+        end
+        local machine, stand, dance = node("StateMachineNode"), node("ClipNode", "idle"), node("ClipNode", "dance")
+        machine:SetAttribute("DefaultState", "Stand")
+        wire(node("GraphOutput"), "Pose", machine)
+        wire(machine, "Stand", stand)
+        wire(machine, "Dance", dance)
+        local go = Instance.new("StateMachineTransitionDefinition", machine)
+        go.From, go.To = stand, dance
+        go:SetAttribute("Condition", "Wave")
+        go:SetAttribute("Duration", 0.1)
+        g.Parent = game:GetService("ReplicatedStorage")
+        workspace.Player2.Humanoid.Animator:LoadAnimation(g) -- (gives it its address)
+    "#;
+    assert_eq!(game.run_luau(Side::Server, make), None);
+    tick(&mut game, 12);
+    assert_eq!(game.run_luau_client(1, r#"
+        _G.track = workspace.Player2.Humanoid.Animator:LoadAnimation(game.ReplicatedStorage.Moves)
+        _G.track.Priority = Enum.AnimationPriority.Action
+        _G.track:Play(0)
+    "#), None);
+    let state = r#"(function()
+        for _, track in workspace.Player2.Humanoid.Animator:GetPlayingAnimationTracks() do
+            if track.Name == "Moves" or string.find(track.Animation.AnimationId, "renge://graph/", 1, true) then
+                return table.concat(track:GetActiveStates(), " ") .. " " .. tostring(track:GetParameter("Wave"))
+            end
+        end
+        return "missing"
+    end)()"#;
+    tick(&mut game, 20);
+    assert_eq!(eval_client(&mut game, 0, state), "Stand false");
+    assert_eq!(game.run_luau_client(1, r#"_G.track:SetParameter("Wave", true)"#), None);
+    tick(&mut game, 20);
+    assert_eq!(game.run_luau_client(1, r#"_G.track:SetParameter("Wave", false)"#), None);
+    tick(&mut game, 20);
+    let late = game.add_play_client(&mut ()).unwrap();
+    tick(&mut game, 30);
+    assert_eq!(eval_server(&mut game, state), "Dance false");
+    for i in [0, 1, late] {
+        assert_eq!(eval_client(&mut game, i, state), "Dance false", "client {i}");
+    }
+    // Played again, it starts where it starts, for everyone.
+    assert_eq!(game.run_luau_client(1, "_G.track:Play(0)"), None);
+    tick(&mut game, 20);
+    for i in [0, 1, late] {
+        assert_eq!(eval_client(&mut game, i, state), "Stand false", "client {i}");
+    }
+    game.stop_play(&mut ());
+}
+
+/// `StarterPlayer.Character.Graph` moves the players by a graph of the place.
+#[test]
+fn players_move_by_the_graph_of_the_place() {
+    use rbx_dom_weak::types::{Attributes, Enum, Variant};
+    use rbx_dom_weak::InstanceBuilder;
+    let mut game = Game::new(None);
+    let doc = &mut game.doc;
+    let root = doc.dom.root_ref();
+    let storage = doc.find_child(root, "ReplicatedStorage").unwrap();
+    let attributes = |list: &[(&str, Variant)]| {
+        Variant::Attributes(list.iter().map(|(k, v)| (k.to_string(), v.clone())).collect::<Attributes>())
+    };
+    let graph = doc.insert(
+        storage,
+        InstanceBuilder::new("AnimationGraphDefinition").with_name("Moves").with_property(
+            "Attributes",
+            attributes(&[("GraphId", Variant::String("moves-1".into())), ("Speed", Variant::Float64(0.0)), ("Mood", Variant::Float64(0.0))]),
+        ),
+    );
+    let node = |doc: &mut renge_core::doc::Document, kind: u32, values: &[(&str, Variant)]| {
+        doc.insert(
+            graph,
+            InstanceBuilder::new("AnimationNodeDefinition")
+                .with_property("NodeType", Enum::from_u32(kind))
+                .with_property("Attributes", attributes(values)),
+        )
+    };
+    let kind = |name: &str| renge_core::doc::enum_item_value("AnimationNodeType", name).unwrap();
+    let output = node(doc, kind("GraphOutput"), &[]);
+    let clip = Variant::String("renge://animations/idle".into());
+    let clip = node(doc, kind("ClipNode"), &[("AnimationId", clip)]);
+    let wire = |to: rbx_dom_weak::types::Ref| InstanceBuilder::new("ObjectValue").with_name("Pose").with_property("Value", to);
+    doc.insert(output, wire(clip));
+    let starter = doc.find_child(root, "StarterPlayer").unwrap();
+    let settings = doc.insert(starter, InstanceBuilder::new("Folder").with_name("Character"));
+    doc.insert(settings, InstanceBuilder::new("ObjectValue").with_name("Graph").with_property("Value", graph));
+    game.fixed_dt = Some(1.0 / 60.0);
+    game.start_play_multi_joined(1);
+    tick(&mut game, 40);
+    assert_eq!(game.run_luau_client(0, r#"
+        local c = game.Players.LocalPlayer.Character
+        c:SetAttribute("Mood", 3)
+        game:GetService("RunService").PreAnimation:Connect(function()
+            c.HumanoidRootPart.AssemblyLinearVelocity = Vector3.new(10, 0, 0)
+        end)
+    "#), None);
+    tick(&mut game, 60);
+    let seen = eval_client(&mut game, 0, r#"(function()
+        local c = game.Players.LocalPlayer.Character
+        local all = {}
+        for _, t in c.Humanoid.Animator:GetPlayingAnimationTracks() do
+            table.insert(all, t.Animation.AnimationId .. " " .. tostring(t:GetParameter("Mood"))
+                .. " " .. tostring((t:GetParameter("Speed") or 0) > 5))
+        end
+        return table.concat(all, ", ")
+    end)()"#);
+    assert_eq!(seen, "renge://graph/moves-1 3 true");
+    game.stop_play(&mut ());
+}
+
 /// A local procedural pose must not move the server's limb away from its
 /// own Motor6D. Animator track replication is tested separately below.
 #[test]

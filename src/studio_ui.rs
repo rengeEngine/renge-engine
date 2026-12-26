@@ -526,7 +526,7 @@ pub const WINDOW: &[M] = &[
         I("New Material from Pictures…", "", "new_material"),
         I("Terrain", "", "terrain_editor"),
     ]),
-    Sub("Avatar", &[I("Clip Editor+", "", "bee_animate"), I("Legacy Clip Editor", "", "clip_editor")]),
+    Sub("Avatar", &[I("Animation Graph", "", "animation_graph"), I("Clip Editor+", "", "bee_animate"), I("Legacy Clip Editor", "", "clip_editor")]),
     Sub("Audio", &[I("View Sounds", "", "audio_discovery")]),
     Sub("UI & 2D", &[
         I("Style Editor", "", "style_editor"),

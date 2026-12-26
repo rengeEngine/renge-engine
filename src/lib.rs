@@ -20,6 +20,7 @@
 pub mod addons;
 mod anim_actions;
 pub mod anim_editor;
+pub mod anim_graph;
 pub mod bee_animate;
 pub mod setup_screen;
 pub mod command_bar;

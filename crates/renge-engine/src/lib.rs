@@ -47,6 +47,7 @@ pub mod tool_grip;
 pub mod script_profiler;
 pub mod voice;
 pub mod globals_parity;
+pub mod graph_preview;
 pub mod sharedtable;
 pub mod theme;
 pub mod ti;

@@ -31,7 +31,7 @@ use crate::runtime::{RepOp, Side};
 #[path = "anim_parameters.rs"]
 mod parameters;
 pub use parameters::GraphParams;
-pub(crate) use parameters::{GraphUpdates, Parameter};
+pub(crate) use parameters::{GraphUpdates, MachineState, Parameter};
 
 /// Animator slots (AnimationId0..15 in the API dump).
 pub const SLOTS: usize = 16;

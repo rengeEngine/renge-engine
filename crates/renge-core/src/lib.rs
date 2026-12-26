@@ -83,6 +83,7 @@ pub mod fixed_sim;
 pub mod fbx_anim;
 pub mod api;
 pub mod api_stubs;
+pub mod anim_graph;
 pub mod auto_exposure;
 pub mod haze_class;
 pub mod in_front;
