@@ -91,6 +91,12 @@ the sun, and a ball of haze with a lamp in it. `VIEW` picks the camera. The beam
 on the floor is, nothing shows through a wall, and there is no noise or trail when the camera moves. Compare with
 `RENGE_PERF_HAZE=off`.
 
+## First-person arms
+
+[arms.luau](arms.luau) holds arms and a gun halfway into a wall, with a glass sight, a sign, a beam and sparks. `FRONT`
+turns `DrawInFront` on, `VIEW` 2 steps back into the open. At the wall all of it shows, lit like the room, with no dark
+or bright edge around it; in the open it looks as it does without the mark.
+
 ## Bounced light
 
 [leaks.luau](leaks.luau) builds two sealed rooms side by side, high above the scenes, and

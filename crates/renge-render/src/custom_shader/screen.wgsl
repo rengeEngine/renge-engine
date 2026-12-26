@@ -39,11 +39,15 @@ fn scene_color(uv: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(textureSampleLevel(rg_scene, rg_scene_sampler, uv, 0.0).rgb, 1.0);
 }
 
+const RG_FRONT_DEPTH: f32 = 0.9; // mech.rs
+
 // From the camera to what's at uv, camera at the origin; w 0 for the sky.
 fn rg_rel(uv: vec2<f32>) -> vec4<f32> {
     let size = vec2<i32>(textureDimensions(rg_depth));
     let at = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2<i32>(0), size - vec2<i32>(1));
-    let z = textureLoad(rg_depth, at, 0);
+    var z = textureLoad(rg_depth, at, 0);
+    // (a part drawn in front, part_vertex.wgsl in_front: its own depth)
+    if (z > RG_FRONT_DEPTH) { z = (z - RG_FRONT_DEPTH) / (1.0 - RG_FRONT_DEPTH); }
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let far = rg_data.inv_view_proj * vec4<f32>(ndc, max(z, 1e-7), 1.0);
     let p = far.xyz / far.w;

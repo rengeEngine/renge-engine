@@ -2374,6 +2374,15 @@ fn affects_parent_draw(class: &str) -> bool {
                 }
                 doc::Mark::Prop(r, name) => {
                     let ns = name.as_str();
+                    if ns == renge_core::in_front::PROP {
+                        // (of a model: all that is in it)
+                        for d in doc.subtree(r) {
+                            if self.index.contains_key(&d) {
+                                full.insert(d);
+                            }
+                        }
+                        continue;
+                    }
                     if matches!(ns, "Name" | "Part0" | "Part1" | "Enabled" | "C0" | "C1" | "Attachment0" | "Attachment1")
                         && doc.class_of(r).is_some_and(|c| crate::skin::rig_class(&c))
                     {
@@ -2830,6 +2839,7 @@ fn scene_part_same_visual(a: &ScenePart, b: &ScenePart) -> bool {
         || a.draw.material_id != b.draw.material_id
         || a.draw.surface_tint != b.draw.surface_tint
         || a.draw.cast_shadow != b.draw.cast_shadow
+        || a.draw.front != b.draw.front
         || a.shader != b.shader
     {
         return false;
@@ -3501,7 +3511,10 @@ fn part_draw_with_ctx(
     if placeholder {
         mesh = MeshKind::Block;
     }
-    let cast_shadow = !matches!(props.get(&k.cast_shadow), Some(Variant::Bool(false)));
+    // What is drawn in front isn't in the place's light: arms on a camera would
+    // darken walls they reach into.
+    let front = renge_core::in_front::draws_in_front(doc, r);
+    let cast_shadow = !front && !matches!(props.get(&k.cast_shadow), Some(Variant::Bool(false)));
     // MeshParts and unions: Studio fills a blob per convex piece of their
     // physics (record type 9); the viewport supplies cached convex-piece
     // bounds, with the part box as a fallback (lightgrid.rs Kind::Mesh).
@@ -3627,6 +3640,7 @@ fn part_draw_with_ctx(
             mat_layer: -1,
             surface_tint,
             cast_shadow,
+            front,
             shader: 0,
         },
     })
@@ -4097,6 +4111,33 @@ mod tests {
             .with_property("TopSurface", rbx_dom_weak::types::Enum::from_u32(0))
             .with_property("BottomSurface", rbx_dom_weak::types::Enum::from_u32(0)));
         assert_eq!(surfaces_of(doc.dom.get_by_ref(smooth).unwrap()), 0);
+    }
+
+    #[test]
+    fn marking_a_model_in_front_reaches_its_parts() {
+        let mut doc = Document::new_place();
+        let root = doc.default_parent();
+        let arms = doc.insert(root, InstanceBuilder::new("Model"));
+        let hand = doc.insert(arms, InstanceBuilder::new("Part"));
+        let wall = doc.insert(root, InstanceBuilder::new("Part"));
+        let mut scene = Scene::default();
+        let mut front = |doc: &mut Document, r: Ref| {
+            scene.sync(doc);
+            let d = &scene.parts[scene.index[&r]].draw;
+            assert_eq!(d.cast_shadow, !d.front);
+            d.front
+        };
+        assert!(!front(&mut doc, hand));
+        let mark = rbx_dom_weak::ustr(renge_core::in_front::PROP);
+        doc.set_prop_live(arms, mark, Variant::Bool(true));
+        assert!(front(&mut doc, hand) && !front(&mut doc, wall));
+        // Put in and taken out.
+        doc.reparent(&[wall], arms);
+        assert!(front(&mut doc, wall));
+        doc.reparent(&[wall], root);
+        assert!(!front(&mut doc, wall));
+        doc.set_prop_live(arms, mark, Variant::Bool(false));
+        assert!(!front(&mut doc, hand));
     }
 
     #[test]

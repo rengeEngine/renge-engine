@@ -30,6 +30,7 @@ pub(crate) fn setup() -> Option<(Renderer, egui_wgpu::RenderState, PartDraw)> {
     let block = PartDraw {
         alpha: 1.0,
         cast_shadow: true,
+        front: false,
         custom_mesh: None,
         texture: None,
         tex_mode: TexMode::None,
@@ -452,6 +453,7 @@ fn transparent_host_decals_respect_glass_and_opaque_wall_decals() {
         material: 0.0,
         material_id: 256,
         cast_shadow: false,
+        front: false,
         ..host
     };
 
@@ -584,6 +586,7 @@ fn depth_tested_adornments_respect_transparent_decals_and_glass() {
         material: 0.0,
         material_id: 256,
         cast_shadow: false,
+        front: false,
         ..host
     };
 
@@ -1123,6 +1126,81 @@ fn upscaling_keeps_the_picture_and_costs_nothing_when_off() {
     }
     assert!(draw(&mut r, "off", 2) == full, "off is not as before");
     assert!(r.upscaler.is_none() && !r.motion.wanted);
+}
+
+/// Arms held into a wall show when drawn in front, in their own order, on
+/// every shading detail and when the picture is built from smaller ones.
+#[test]
+fn a_part_drawn_in_front_shows_through_a_wall() {
+    let _guard = gpu_check::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((mut r, rs, block)) = setup() else { return };
+    let (wall, gun, hand) = (Ref::new(), Ref::new(), Ref::new());
+    let put = |r: &mut Renderer, id, z: f32, size: f32, color: [f32; 3], front: bool| {
+        let d = part(block.clone(), MeshKind::Block, Vec3::new(0.0, 0.0, z), Vec3::new(size, size, 0.5));
+        r.set_item(id, vec![PartDraw { color, front, cast_shadow: !front, ..d }]);
+    };
+    let cam = crate::camera::Camera { pos: Vec3::ZERO, yaw: 0.0, pitch: 0.0, fov_deg: 70.0, ..Default::default() };
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 320.0));
+    let irr = [Vec3::splat(0.5); 6];
+    let fl = crate::lighting::globals(&renge_core::doc::Document::new_place(), &cam, rect, 0, false, &irr, &irr);
+    // The strongest color (red, green, blue: 0, 1, 2) in the middle, where the
+    // hand is before the gun, and beside the hand on the gun.
+    let see = |r: &mut Renderer, detail: f32, how: &'static str| {
+        let mut globals = fl.globals;
+        globals.perf[0] = detail;
+        globals.low_outdoor[3] = if detail < 0.5 { 1.0 } else { 0.0 };
+        let frame = Frame {
+            globals,
+            postfx: Default::default(),
+            quality: None,
+            cull_view_proj: cam.view_proj(rect),
+            fov_y: cam.fov_deg.to_radians(),
+            lights: &[],
+            shadows: false,
+            immediate_shadows: true,
+            sun_cascades: crate::sun_shadow::cascades(cam.pos, cam.forward(), [1.0, 1.0], fl.sun, 0.2),
+            lines: &[],
+            sky: false,
+            water: Default::default(),
+            clouds: None,
+            probe: None,
+            wireframe: false,
+            adorn: &[],
+        };
+        r.upscaling = Some(how);
+        let scope = rs.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        for _ in 0..12 {
+            r.render(&rs, [320, 320], &frame);
+            r.finish_frame(&rs);
+        }
+        crate::render_thread::wait();
+        let err = pollster::block_on(scope.pop());
+        assert!(err.is_none(), "{how}: {err:?}");
+        let (_, _, px) = r.read_frame(&rs).unwrap();
+        let strongest = |x: usize| {
+            let p = &px[(160 * 320 + x) * 4..][..3];
+            (0..3).max_by_key(|&i| p[i]).unwrap()
+        };
+        (strongest(160), strongest(202))
+    };
+    put(&mut r, wall, -2.0, 30.0, [0.8, 0.05, 0.05], false);
+    for (detail, how) in [(2.0, "off"), (1.0, "off"), (0.0, "off"), (2.0, "quality"), (2.0, "native")] {
+        for front in [false, true] {
+            put(&mut r, gun, -5.0, 3.0, [0.05, 0.8, 0.05], front);
+            put(&mut r, hand, -4.0, 1.0, [0.05, 0.05, 0.8], front);
+            let want = if front { (2, 1) } else { (0, 0) };
+            assert_eq!(see(&mut r, detail, how), want, "detail {detail}, upscaling {how}, in front {front}");
+        }
+    }
+}
+
+/// The shaders without the engine's constants hold the same number.
+#[test]
+fn front_depths_begin_at_the_same_place_in_every_shader() {
+    let line = format!("FRONT_DEPTH: f32 = {:?};", renge_core::mech::FRONT_DEPTH);
+    for src in [include_str!("../../postfx_depth.wgsl"), include_str!("../../custom_shader/screen.wgsl"), include_str!("../../mirror.wgsl")] {
+        assert!(src.contains(&line), "{line}");
+    }
 }
 
 /// Sharper lamp shadows are bigger maps for as many lamps, made when a lamp

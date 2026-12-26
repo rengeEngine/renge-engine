@@ -69,6 +69,8 @@ The rest of `docs/`:
 - [docs/SHADERS.md](docs/SHADERS.md): the game's own shaders: how to write one, and
   the limits.
 - [docs/HAZE.md](docs/HAZE.md): haze and light beams, and the areas that have them.
+- [docs/FIRST-PERSON.md](docs/FIRST-PERSON.md): `DrawInFront`, for first-person arms that
+  don't go into walls.
 - `checks/notes/`: notes on finding paths and on posing arms and legs.
 - `checks/renderer/`: five fixed scenes for judging a change to the picture, and
   how to photograph and time them.

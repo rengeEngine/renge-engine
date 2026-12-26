@@ -116,6 +116,8 @@ pub struct PartDraw {
     pub surface_tint: Option<[f32; 3]>,
     /// BasePart.CastShadow: false keeps it out of the sun's shadow map.
     pub cast_shadow: bool,
+    /// Drawn before everything else (renge-core in_front.rs).
+    pub front: bool,
     /// The game's own shader it's drawn with (custom_shader/gpu.rs), 0 for none.
     pub shader: crate::custom_shader::gpu::Tag,
 }
@@ -196,9 +198,10 @@ pub(super) fn pass_of(p: &PartDraw) -> Option<Pass> {
 }
 
 /// Whether a draw can stay in the static cells. One with a game's shader is
-/// drawn with the moving parts: its pipeline and values are its own.
+/// drawn with the moving parts: its pipeline and values are its own. So is one
+/// in front: it follows the camera, and nothing hides it.
 pub(super) fn static_draw(p: &PartDraw) -> bool {
-    p.shader == 0 && pass_of(p).is_some()
+    p.shader == 0 && !p.front && pass_of(p).is_some()
 }
 
 /// Semi-transparent parts that still cast a sun shadow, as runs of the
@@ -328,6 +331,11 @@ pub fn material_reflectance(material: u32, reflectance: f32) -> f32 {
     }
 }
 
+/// InstanceRaw.size.w: part_vertex.wgsl `in_front`.
+pub(super) fn front_depth(p: &PartDraw) -> f32 {
+    if p.front { renge_core::mech::FRONT_DEPTH } else { 0.0 }
+}
+
 pub(super) fn to_raw(p: &PartDraw) -> InstanceRaw {
     let r = p.xf.rot;
     let pos = p.xf.pos;
@@ -335,7 +343,8 @@ pub(super) fn to_raw(p: &PartDraw) -> InstanceRaw {
         r0: [r.x_axis.x, r.x_axis.y, r.x_axis.z, pos.x],
         r1: [r.y_axis.x, r.y_axis.y, r.y_axis.z, pos.y],
         r2: [r.z_axis.x, r.z_axis.y, r.z_axis.z, pos.z],
-        size: [p.size.x, p.size.y, p.size.z, 0.0],
+        // w: where the depths it is drawn at begin, 0 for its own (`in_front`)
+        size: [p.size.x, p.size.y, p.size.z, front_depth(p)],
         color: [
             p.color[0], p.color[1], p.color[2],
             // scene::part_draw halves finite ForceField opacity; values > 1.5 mark shadow-only -inf ForceField.

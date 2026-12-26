@@ -15,8 +15,14 @@ fn fx_depth_uv(uv: vec2<f32>) -> f32 {
     return textureLoad(fx_depth_ms, p, 0);
 }
 
+const FRONT_DEPTH: f32 = 0.9; // mech.rs
+// The depth a part drawn in front (part_vertex.wgsl in_front) has by itself.
+fn own_depth(d: f32) -> f32 {
+    return select(d, (d - FRONT_DEPTH) / (1.0 - FRONT_DEPTH), d > FRONT_DEPTH);
+}
+
 fn fx_distance(uv: vec2<f32>) -> f32 {
-    let z = u.p1.w / max(fx_depth_uv(uv), 1e-8);
+    let z = u.p1.w / max(own_depth(fx_depth_uv(uv)), 1e-8);
     let ray = vec2<f32>(
         (uv.x * 2.0 - 1.0) / (2.0 * max(u.p2.x, 1e-6)),
         (1.0 - uv.y * 2.0) / (2.0 * max(u.p2.y, 1e-6)),

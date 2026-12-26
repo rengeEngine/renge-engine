@@ -95,6 +95,7 @@ fn shows_keeps_near_invisible_cloak_and_reflectance_is_unclamped() {
         mat_layer: -1,
         surface_tint: None,
         cast_shadow: true,
+        front: false,
         shader: 0,
     };
     assert!(shows(&p));

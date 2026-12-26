@@ -57,8 +57,13 @@ fn fx_depth(uv: vec2<f32>) -> f32 {
     let p = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - vec2<i32>(1));
     return textureLoad(fx_depth_ms, p, 0);
 }
+// The depth a part drawn in front (part_vertex.wgsl in_front) has by itself.
+fn own_depth(d: f32) -> f32 {
+    return select(d, (d - FRONT_DEPTH) / (1.0 - FRONT_DEPTH), d > FRONT_DEPTH);
+}
+
 fn fx_distance(uv: vec2<f32>) -> f32 {
-    let z = g.ssao.z / max(fx_depth(uv), 1e-8);
+    let z = g.ssao.z / max(own_depth(fx_depth(uv)), 1e-8);
     let ray = vec2<f32>((uv.x * 2.0 - 1.0) / (2.0 * g.ssao.x), (1.0 - uv.y * 2.0) / (2.0 * g.ssao.y));
     return min(z * sqrt(1.0 + dot(ray, ray)), 500.0);
 }

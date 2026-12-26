@@ -310,6 +310,9 @@ impl Renderer {
                     } else {
                         radius = radius.max((d.xf.pos - center).length() + dr);
                     }
+                    if d.front {
+                        flags |= 4;
+                    }
                     let pass = pass_of(d);
                     if d.cast_shadow && matches!(pass, Some(Pass::Opaque | Pass::Cutout)) {
                         flags |= 1;
@@ -329,7 +332,7 @@ impl Renderer {
             let dist = (b_center - cam).length();
             let occluded_whole = in_view
                 && occ_active
-                && (b_flags & 2) == 0
+                && (b_flags & (2 | 4)) == 0
                 && self.occlusion.is_occluded(b_center - Vec3::splat(b_rad), b_center + Vec3::splat(b_rad));
             if !in_view || occluded_whole || dist - b_rad > draw_distance || b_rad < lod_k * (dist - b_rad).max(0.0) {
                 if (b_flags & 2) == 0 && !(any_shadow && (b_flags & 1) != 0 && casts_into(b_center, b_rad)) {
@@ -367,7 +370,7 @@ impl Renderer {
                 let dist = (d.xf.pos - cam).length();
                 let occluded_draw = in_view
                     && occ_active
-                    && (b_flags & 2) == 0
+                    && (b_flags & (2 | 4)) == 0
                     && d.material != 5.0
                     && self.occlusion.is_occluded(d.xf.pos - Vec3::splat(rad), d.xf.pos + Vec3::splat(rad));
                 // Match the static batch's nearest box distance at the draw

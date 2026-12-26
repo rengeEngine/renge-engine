@@ -84,6 +84,10 @@ pub struct FxVertex {
     pub scroll: f32,
 }
 
+/// Instead of the glass in front of an effect: it is drawn in front of
+/// everything (renge-core in_front.rs, `fx_in_front`).
+pub const FX_IN_FRONT: [u32; 2] = [0, 1 << 31];
+
 /// One particle (Studio's ParticleCustomVS: the CPU writes the particle,
 /// the vertex shader makes its quad): the four corners are centre ± e1 ±
 /// e2 (size, squash, rotation and orientation already in e1 / e2).
@@ -854,11 +858,23 @@ fn fx_hit(g: Glass, o: vec3<f32>, d: vec3<f32>, len: f32) -> bool {
     return true;
 }
 
+// The scene's depth less a sliver, for what lies on a surface: in the depths
+// of what is in front of everything a sliver of its own depth.
+fn with_slack(s: f32) -> f32 {
+    return s - 0.0015 * select(s, s - FRONT_DEPTH, s > FRONT_DEPTH);
+}
+
+// An effect's clip space z: of one in front of everything, in the depths that
+// are for that (part_vertex.wgsl in_front).
+fn fx_in_front(z: f32, w: f32, list: vec2<u32>) -> f32 {
+    return select(z, w * FRONT_DEPTH + z * (1.0 - FRONT_DEPTH), list.y == FX_IN_FRONT);
+}
+
 // How much of an effect at p shows through the glass in front of it
 // (GlassSet::transmit; Studio sorts see-through parts and effects together).
 fn fx_transmit(p: vec3<f32>, list: vec2<u32>) -> f32 {
     var t = 1.0;
-    if (list.y == 0u) { return t; }
+    if (list.y == 0u || list.y == FX_IN_FRONT) { return t; }
     let seg = p - tone.cam.xyz;
     let len = length(seg);
     let d = seg / max(len, 1e-6);
@@ -923,7 +939,8 @@ fn vs_strip(v: StripIn) -> VOut {
         p += s;
         at += s;
     }
-    let c = fx_clip(p);
+    var c = fx_clip(p);
+    c.z = fx_in_front(c.z, c.w, v.glass);
     o.pos = c;
     o.pos = shifted(o.pos);
     o.depth = c.z;
@@ -990,6 +1007,7 @@ fn vs_particle(v: ParticleIn, @builtin(vertex_index) vi: u32) -> VOut {
         let cz = tone.vp * vec4<f32>(q, 1.0);
         if (abs(cz.w) > 1e-6) { z = cz.z * c.w / cz.w; }
     }
+    z = fx_in_front(z, c.w, v.glass);
     o.pos = vec4<f32>(c.xy, z, c.w);
     o.pos = shifted(o.pos);
     o.depth = z;
@@ -1037,6 +1055,7 @@ fn vs_sparkles(v: ParticleIn, @builtin(vertex_index) vi: u32) -> VOut {
         let cz = tone.vp * vec4<f32>(q, 1.0);
         if (abs(cz.w) > 1e-6) { z = cz.z * c.w / cz.w; }
     }
+    z = fx_in_front(z, c.w, v.glass);
     o.pos = vec4<f32>(c.xy, z, c.w);
     o.pos = shifted(o.pos);
     o.depth = z;
@@ -1201,7 +1220,7 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
     let depth = select(gui_depth(in), in.pos.z, in.fx > 0.5);
     // Reverse-Z: nearer is larger. A sliver of slack: a SurfaceGui lies on
     // its part's face.
-    if (depth < s * (1.0 - 0.0015)) {
+    if (depth < with_slack(s)) {
         discard;
     }
     return c;
@@ -1252,7 +1271,7 @@ fn fs_fx_gui(in: VOut) -> @location(0) vec4<f32> {
     let t = textureSample(tex, samp, in.uv);
     let g = in.color * t;
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (g.a <= 0.0 || gui_depth(in) < s * (1.0 - 0.0015)) {
+    if (g.a <= 0.0 || gui_depth(in) < with_slack(s)) {
         discard;
     }
     // Premultiplied egui texture -> linear albedo ->
@@ -1271,7 +1290,7 @@ fn fs_fx_strip(in: VOut) -> @location(0) vec4<f32> {
     let f0 = textureSample(tex, samp, in.uv);
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
     let base_a = in.color.a * f0.a;
-    if (base_a <= 0.0 || in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (base_a <= 0.0 || in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     let c = f0.rgb * in.color.rgb;
@@ -1299,7 +1318,7 @@ fn fs_fx_particle(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1325,7 +1344,7 @@ fn fs_fx_sparkles(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     let f1 = in.light;
@@ -1350,7 +1369,7 @@ fn fs_fx_curve_add(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1377,7 +1396,7 @@ fn fs_fx_curve_crazy(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1402,7 +1421,7 @@ fn fs_fx_curve_modulate(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015) || fx_behind_surface(in.pos)) {
+    if (in.pos.z < with_slack(s) || fx_behind_surface(in.pos)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1424,7 +1443,7 @@ fn fs_hdr_gui(in: VOut) -> @location(0) vec4<f32> {
     let t = textureSample(tex, samp, in.uv);
     let g = in.color * t;
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (g.a <= 0.0 || gui_depth(in) < s * (1.0 - 0.0015)) {
+    if (g.a <= 0.0 || gui_depth(in) < with_slack(s)) {
         discard;
     }
     var lin = gui_lit_color(in, (g.rgb / g.a) * (g.rgb / g.a));
@@ -1439,7 +1458,7 @@ fn fs_hdr_strip(in: VOut) -> @location(0) vec4<f32> {
     let f0 = textureSample(tex, samp, in.uv);
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
     let base_a = in.color.a * f0.a;
-    if (base_a <= 0.0 || in.pos.z < s * (1.0 - 0.0015)) {
+    if (base_a <= 0.0 || in.pos.z < with_slack(s)) {
         discard;
     }
     let c = f0.rgb * in.color.rgb;
@@ -1465,7 +1484,7 @@ fn fs_hdr_particle(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015)) {
+    if (in.pos.z < with_slack(s)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1488,7 +1507,7 @@ fn fs_hdr_sparkles(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015)) {
+    if (in.pos.z < with_slack(s)) {
         discard;
     }
     let f1 = in.light;
@@ -1509,7 +1528,7 @@ fn fs_hdr_curve_add(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015)) {
+    if (in.pos.z < with_slack(s)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1532,7 +1551,7 @@ fn fs_hdr_curve_crazy(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015)) {
+    if (in.pos.z < with_slack(s)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1554,7 +1573,7 @@ fn fs_hdr_curve_modulate(in: VOut) -> @location(0) vec4<f32> {
         discard;
     }
     let s = textureLoad(scene_depth, vec2<i32>(floor(in.pos.xy)), 0);
-    if (in.pos.z < s * (1.0 - 0.0015)) {
+    if (in.pos.z < with_slack(s)) {
         discard;
     }
     if (in.soft.x > 0.0) {
@@ -1781,7 +1800,7 @@ fn stage(
 fn fx_constants() -> String {
     let w = egui::epaint::WHITE_UV;
     format!(
-        "const FX_VOXEL: f32 = {:?};\nconst FX_GRID_BORDER: f32 = {:?};\nconst FX_LOCAL_REACH: f32 = {:?};\nconst FX_LOCAL_SLOPE: f32 = {:?};\nconst FX_LIGHT_INTENSITY: f32 = {:?};\nconst FX_LIGHT_CAP: f32 = {:?};\nconst FX_LIGHT_TOWARD_CAMERA: f32 = {:?};\nconst FX_WHITE_UV = vec2<f32>({:?}, {:?});\n",
+        "const FX_VOXEL: f32 = {:?};\nconst FX_GRID_BORDER: f32 = {:?};\nconst FX_LOCAL_REACH: f32 = {:?};\nconst FX_LOCAL_SLOPE: f32 = {:?};\nconst FX_LIGHT_INTENSITY: f32 = {:?};\nconst FX_LIGHT_CAP: f32 = {:?};\nconst FX_LIGHT_TOWARD_CAMERA: f32 = {:?};\nconst FX_WHITE_UV = vec2<f32>({:?}, {:?});\nconst FRONT_DEPTH: f32 = {:?};\nconst FX_IN_FRONT: u32 = {}u;\n",
         renge_core::terrain::VOXEL,
         renge_core::mech::LIGHTGRID_BORDER,
         renge_core::mech::FX_LOCAL_REACH,
@@ -1791,6 +1810,8 @@ fn fx_constants() -> String {
         renge_core::mech::FX_LIGHT_TOWARD_CAMERA,
         w.x,
         w.y,
+        renge_core::mech::FRONT_DEPTH,
+        FX_IN_FRONT[1],
     )
 }
 

@@ -72,7 +72,7 @@ fn motion_out(now: PartIn, was: PartIn) -> MotionOut {
     var o: MotionOut;
     o.now = mo.view_proj * vec4<f32>(part_rel(now, g.cam_pos.xyz), 1.0);
     o.was = mo.was_view_proj * vec4<f32>(part_rel(was, mo.was_cam.xyz), 1.0);
-    o.clip = o.now + vec4<f32>(mo.shift.xy, 0.0, 0.0) * o.now.w;
+    o.clip = in_front(o.now + vec4<f32>(mo.shift.xy, 0.0, 0.0) * o.now.w, now.size.w);
     o.uv_alpha = vec3<f32>(now.uv * now.uvt.xy + now.uvt.zw,
         select(1.0, -now.vcol.a - 1.0, now.vcol.a < -0.5) * now.color.a);
     return o;
@@ -146,6 +146,11 @@ fn fs_motion_still(in: PostOut) -> MotionStillOut {
     let now = vec4<f32>(in.pos.xy / mo.look.yz * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0) - mo.shift.xy, d, 1.0);
     var o: MotionStillOut;
     o.by = motion_between(now, mo.reproject * now);
+    // (what is drawn in front has no place its depth tells: it goes with the
+    // camera; an orthographic one sees other things that near)
+    if (d >= FRONT_DEPTH && any(vec3<f32>(mo.view_proj[0].w, mo.view_proj[1].w, mo.view_proj[2].w) != vec3<f32>(0.0))) {
+        o.by = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
     // (a little further off, so that what moved draws over its own depth)
     o.depth = d * (1.0 - MOTION_DEPTH_SLACK);
     return o;

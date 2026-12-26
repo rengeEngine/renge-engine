@@ -2883,6 +2883,7 @@ impl Game {
                     mat_layer: -1,
                     surface_tint: None,
                     cast_shadow: false,
+                    front: d.front,
                     shader: 0,
                 });
             }

@@ -6,7 +6,7 @@ struct PartIn {
     @location(2) r0: vec4<f32>,   // right axis, pos.x
     @location(3) r1: vec4<f32>,   // up axis, pos.y
     @location(4) r2: vec4<f32>,   // back axis, pos.z
-    @location(5) size: vec4<f32>, // size, w depth bias
+    @location(5) size: vec4<f32>, // size, w where the depths it is drawn at begin (in_front)
     @location(6) color: vec4<f32>,
     @location(7) extra: vec4<f32>, // x material (1 neon, 2 smooth, 3 glass, 4 metal), y placeholder, z Reflectance, w texture mode
     @location(8) uv: vec2<f32>,
@@ -50,7 +50,7 @@ struct PartOut {
     @location(3) p3: vec4<f32>, // xyz = objn, w = vcol_r
     @location(4) p4: vec4<f32>, // xy = vcol_gb (or oblique face_studs when oblique!=0), zw = mscale.zw
     @location(5) p5: vec4<f32>, // xyz = linear part color, w = part alpha (plain floats, never bit-packed)
-    @location(6) @interpolate(flat) f0: vec4<f32>, // x = emissive_albedo, y = tint(24b), z = unclamped refl (f32), w = code(13b)|decal_clamp(1b)|flags(7b) <= 2^21
+    @location(6) @interpolate(flat) f0: vec4<f32>, // x = emissive_albedo, y = tint(24b), z = unclamped refl (f32), w = code(13b)|decal_clamp(1b)|flags(7b)|front(1b) <= 2^22
     @location(7) @interpolate(flat) f1: vec4<f32>, // x = packed(19b)|em_exp(5b), y = size.y, z = mscale.x, w = em_rgb(24b)
 //#if CUSTOM_SURFACE
     // For a game's own shader (custom_shader/part.wgsl).
@@ -79,6 +79,13 @@ struct PartData {
     tint: vec4<f32>,
 };
 
+/// A part drawn in front of everything (DrawInFront): it stays where it is on
+/// the screen, and its depth goes into the part of the range nearest the
+/// camera, from `front` on, where nothing else is. 0: its own depth.
+fn in_front(clip: vec4<f32>, front: f32) -> vec4<f32> {
+    return vec4<f32>(clip.xy, clip.w * front + clip.z * (1.0 - front), clip.w);
+}
+
 fn unpack_part(in: PartOut) -> PartData {
     var d: PartData;
     d.rel = in.p0.xyz;
@@ -90,6 +97,9 @@ fn unpack_part(in: PartOut) -> PartData {
     d.color = in.p5;
     let refl = in.f0.z;
     let f0w = u32(round(in.f0.w));
+    // It can be inside a wall: lit nearer the camera, it is in the room.
+    part_in_front = ((f0w >> 21u) & 1u) != 0u;
+    if (part_in_front) { d.world = in.p0.xyz * FRONT_LIT + g.cam_pos.xyz; }
     let f1x = u32(round(in.f1.x));
     let code = f0w & 0x1FFFu;
     d.decal_clamp = ((f0w >> 13u) & 1u) != 0u;
@@ -230,7 +240,7 @@ fn part_out(v: PartIn) -> PartOut {
     let n = v.r0.xyz * (v.normal.x / s.x) + v.r1.xyz * (v.normal.y / s.y) + v.r2.xyz * (v.normal.z / s.z);
     var o: PartOut;
 //#endif
-    o.clip = g.view_proj * vec4<f32>(rel, 1.0);
+    o.clip = in_front(g.view_proj * vec4<f32>(rel, 1.0), v.size.w);
     var part_color = v.color;
     var has_vtint = 0u;
     var vcol_rgb = vec3<f32>(1.0);
@@ -317,7 +327,7 @@ fn part_out(v: PartIn) -> PartOut {
         v.emissive.w,
         pack3u8_f(v.tint.rgb),
         v.extra.z,
-        f32(code | (decal_clamp << 13u) | (flags_u7 << 14u)),
+        f32(code | (decal_clamp << 13u) | (flags_u7 << 14u) | (select(0u, 1u, v.size.w > 0.0) << 21u)),
     );
     o.f1 = vec4<f32>(
         f32(packed | (em_exp_u << 19u)),

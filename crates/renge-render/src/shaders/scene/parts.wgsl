@@ -677,7 +677,7 @@ fn part_shade(in: PartOut) -> vec4<f32> {
             return vec4<f32>(select(dbg, scene_enc(dbg), ENC_OUT), 1.0);
         }
         let mirror_ray = reflect(-v, n);
-        let mirror = mirrored(in_world - g.cam_pos.xyz, geo_n, mirror_ray, select(rough, 0.0, reflective),
+        let mirror = mirrored(pd.rel, geo_n, mirror_ray, select(rough, 0.0, reflective),
             select(max(fe.r, max(fe.g, fe.b)) * sS, 1.0, reflective));
         var albedo = base;
         if (reflective) {

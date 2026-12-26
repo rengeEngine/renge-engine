@@ -84,6 +84,7 @@ pub mod fbx_anim;
 pub mod api;
 pub mod api_stubs;
 pub mod haze_class;
+pub mod in_front;
 pub mod shader_class;
 pub mod telemetry;
 pub mod math;

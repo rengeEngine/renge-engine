@@ -2621,6 +2621,8 @@ impl Gui {
             // colours as they are: tools/fidelity gui-depth).
             let world = !matches!(target, Target::Screen(_)) && !root.on_top;
             let light_look = root.light_look;
+            // On a part drawn in front of everything: so is this.
+            let front = world && in_front(d, g);
             // A canvas point's reverse-Z depth (SurfaceGui: its world point;
             // BillboardGui: its anchor's).
             // (and its distance from the camera, for fog).
@@ -2628,7 +2630,8 @@ impl Gui {
             let depth_at = |w: Vec3| -> (f32, f32) {
                 let c = view_proj_rz * w.extend(1.0);
                 let dist = (w - inp.cam.pos).length();
-                (if c.w <= 1e-6 { 1.0 } else { c.z / c.w }, dist)
+                let depth = if c.w <= 1e-6 { 1.0 } else { c.z / c.w };
+                (if front { renge_core::in_front::front_z(depth, 1.0) } else { depth }, dist)
             };
             // A SurfaceGui canvas point's world point (flat or CurvedHorizontally).
             let surface_point = |p: Pos2| -> Option<Vec3> {
@@ -2790,7 +2793,7 @@ impl Gui {
                         kind: 1,
                         geom: [
                             tl.x, tl.y, tl.z, tr.x, tr.y, tr.z, bl.x, bl.y, bl.z,
-                            curvature_deg, 0.0, 0.0,
+                            curvature_deg, f32::from(front), 0.0,
                         ]
                         .map(f32::to_bits),
                         view,
@@ -3388,7 +3391,7 @@ impl Gui {
             } else if let (true, true, Target::Surface { tl, tr, bl, curvature_deg }) = (perspective, world, target) {
                 if curvature_deg.abs() <= 0.1 {
                     world_parts.push(WorldPart::Job(surface_jobs.len()));
-                    surface_jobs.push(SurfaceJob { root: g, tl, tr, bl, canvas, light_look, items: Arc::clone(&citems) });
+                    surface_jobs.push(SurfaceJob { root: g, tl, tr, bl, canvas, light_look, front, items: Arc::clone(&citems) });
                     &[]
                 } else {
                     citems.as_slice()
@@ -6538,7 +6541,18 @@ struct SurfaceJob {
     bl: Vec3,
     canvas: [f32; 2],
     light_look: [f32; 2],
+    /// On a part drawn in front of everything (renge-core in_front.rs).
+    front: bool,
     items: Arc<Vec<(Rect, Arc<Mesh>)>>,
+}
+
+/// Whether the part a world GUI is on is drawn in front of everything.
+fn in_front(d: &Document, g: Ref) -> bool {
+    let on = match d.prop(g, "Adornee") {
+        Some(Variant::Ref(a)) if d.exists(a) => a,
+        _ => g,
+    };
+    renge_core::in_front::on_front_part(d, on)
 }
 
 /// What placing a world SurfaceGui reads from the frame (the same
@@ -6597,8 +6611,15 @@ impl SurfaceView {
         let ux = (j.tr - j.tl) / j.canvas[0].max(1.0);
         let vy = (j.bl - j.tl) / j.canvas[1].max(1.0);
         let m = self.view_proj_rz;
+        let clip = |p: glam::Vec4| {
+            let mut c = m * p;
+            if j.front {
+                c.z = renge_core::in_front::front_z(c.z, c.w);
+            }
+            c.to_array()
+        };
         renge_render::world_gui::SurfacePlace {
-            clip: [(m * ux.extend(0.0)).to_array(), (m * vy.extend(0.0)).to_array(), (m * j.tl.extend(1.0)).to_array()],
+            clip: [clip(ux.extend(0.0)), clip(vy.extend(0.0)), clip(j.tl.extend(1.0))],
             rel: [
                 ux.extend(j.light_look[0]).to_array(),
                 vy.extend(j.light_look[1]).to_array(),
@@ -6941,9 +6962,18 @@ mod surface_job_tests {
                 bl: o - cam.up() * 6.0 + cam.forward() * (30.0 * rnd() - 15.0),
                 canvas: [800.0, 600.0],
                 light_look: [rnd().sqrt(), 0.5 + rnd()],
+                front: false,
                 items: Arc::new(Vec::new()),
             };
             let place = view.place(&j);
+            // On a part drawn in front: the same place, in the depths before all else.
+            let front = view.place(&SurfaceJob { front: true, items: Arc::clone(&j.items), ..j });
+            let at = |c: [[f32; 4]; 3]| c.map(glam::Vec4::from).into_iter().zip([400.0, 300.0, 1.0]).map(|(c, k)| c * k).sum::<glam::Vec4>();
+            let (own, before) = (at(place.clip), at(front.clip));
+            assert_eq!((own.x, own.y, own.w), (before.x, before.y, before.w));
+            if own.w > 0.11 {
+                assert!(before.z / before.w > renge_core::mech::FRONT_DEPTH && before.z < before.w, "{before}");
+            }
             assert_eq!(place.rel[0][3], j.light_look[0]);
             assert_eq!(place.rel[1][3], j.light_look[1]);
             for _ in 0..50 {
@@ -6988,7 +7018,7 @@ mod surface_job_tests {
         let (r1, r2) = (roots.insert(roots.root_ref(), rbx_dom_weak::InstanceBuilder::new("SurfaceGui")), roots.insert(roots.root_ref(), rbx_dom_weak::InstanceBuilder::new("SurfaceGui")));
         // A canvas 10 studs ahead, 40 wide: its right end is out of view.
         let o = cam.pos + cam.forward() * 10.0 - cam.right() * 2.0;
-        let job = |root, items: Vec<(Rect, Arc<Mesh>)>| SurfaceJob { root, tl: o, tr: o + cam.right() * 40.0, bl: o - cam.up() * 2.0, canvas: [4000.0, 200.0], light_look: [1.0, 1.0], items: Arc::new(items) };
+        let job = |root, items: Vec<(Rect, Arc<Mesh>)>| SurfaceJob { root, tl: o, tr: o + cam.right() * 40.0, bl: o - cam.up() * 2.0, canvas: [4000.0, 200.0], light_look: [1.0, 1.0], front: false, items: Arc::new(items) };
         let jobs = [
             job(r1, vec![quad(10.0, 10.0, 50.0, a), quad(70.0, 10.0, 50.0, a), quad(3900.0, 10.0, 50.0, a), quad(130.0, 10.0, 50.0, b), quad(190.0, 10.0, 50.0, a)]),
             job(r2, vec![quad(10.0, 100.0, 50.0, a)]),

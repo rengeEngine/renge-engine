@@ -1244,6 +1244,9 @@ pub const CONTACT_STEP_PX: f32 = 1.5; // and this many of the kept picture's pix
 pub const CONTACT_THICK: [f32; 2] = [0.3, 0.02]; // how thick what is on the screen is taken to be: studs, and more per stud away
 pub const CONTACT_PIXELS: [f32; 2] = [3.0, 8.0]; // the kept picture's pixels the way covers: none below the first, all from the second
 pub const CONTACT_LEAD: f32 = 0.35; // a light's shadow shows whole where it is this share stronger than the next; equal lights have none, or it would jump from one to the other
+// Parts drawn in front of everything (in_front.rs), such as first-person arms.
+pub const FRONT_DEPTH: f32 = 0.9; // the depths from here to 1 are theirs: all else that near is within 1.1 times the near plane
+pub const FRONT_LIT: f32 = 0.3; // they are lit as if this share as far from the camera: in the room, also where they reach into a wall
 // Haze and light beams (renge-render haze.rs).
 pub const HAZE_CELLS: [[u32; 3]; 4] = [[96, 54, 48], [160, 90, 64], [200, 112, 96], [256, 144, 128]]; // across, down and away from the camera: Low, Medium, High, Ultra
 pub const HAZE_FAR: f32 = 300.0; // studs from the camera; what is further off counts as here

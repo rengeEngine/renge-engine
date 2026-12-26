@@ -694,6 +694,7 @@ pub fn db() -> &'static rbx_reflection::ReflectionDatabase<'static> {
         // Haze and light beams (haze_class.rs).
         let haze = crate::haze_class::descriptor();
         db.classes.entry(haze.name).or_insert(haze);
+        crate::in_front::describe(&mut db);
         for name in OWN_SERVICES {
             let mut service = ClassDescriptor::new(name);
             service.superclass = Some("Instance");

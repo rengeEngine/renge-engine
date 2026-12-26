@@ -237,7 +237,7 @@ fn mirrored(rel: vec3<f32>, n: vec3<f32>, r: vec3<f32>, rough: f32, share: f32) 
         // (closer together at the start, where things touch the floor)
         let s = end * pow(i / steps, 1.5);
         let z = 1.0 / mix(near.x, near.y, s);
-        let seen = textureLoad(mirror_tex, min(vec2<i32>((a + line * s) * size), last), 0).a;
+        let seen = abs(textureLoad(mirror_tex, min(vec2<i32>((a + line * s) * size), last), 0).a);
         let bias = 0.02 + 0.004 * z;
         let behind = z > seen + bias;
         // Between the last step and this one the ray went behind something:
@@ -248,12 +248,12 @@ fn mirrored(rel: vec3<f32>, n: vec3<f32>, r: vec3<f32>, rough: f32, share: f32) 
             for (var j = 0; j < 5; j++) {
                 let mid = 0.5 * (lo + hi);
                 let mid_z = 1.0 / mix(near.x, near.y, mid);
-                let mid_seen = textureLoad(mirror_tex, min(vec2<i32>((a + line * mid) * size), last), 0).a;
+                let mid_seen = abs(textureLoad(mirror_tex, min(vec2<i32>((a + line * mid) * size), last), 0).a);
                 if (mid_z > mid_seen + bias) { hi = mid; } else { lo = mid; }
             }
             let hit_z = 1.0 / mix(near.x, near.y, hi);
             let uv = a + line * hi;
-            let hit_seen = textureLoad(mirror_tex, min(vec2<i32>(uv * size), last), 0).a;
+            let hit_seen = abs(textureLoad(mirror_tex, min(vec2<i32>(uv * size), last), 0).a);
             if (hit_z - hit_seen < MIRROR_THICK.x + MIRROR_THICK.y * hit_z) {
                 // The rougher the surface and the further what it shows, the blurrier.
                 let far = reach * hi * near.y * hit_z;

@@ -15,7 +15,7 @@ pub struct Stub {
     pub default: &'static str,
 }
 
-pub static STUBS: [Stub; 7475] = [
+pub static STUBS: [Stub; 7476] = [
     Stub { class: "Object", member: "ClassName", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "className", kind: Kind::Property, read_only: true, default: "\"\"" },
     Stub { class: "Object", member: "GetPropertyChangedSignal", kind: Kind::Function, read_only: false, default: "@signal" },
@@ -4392,6 +4392,7 @@ pub static STUBS: [Stub; 7475] = [
     Stub { class: "OpenCloudService", member: "RegistrationComplete", kind: Kind::Function, read_only: false, default: "nil" },
     Stub { class: "OpenCloudService", member: "HttpRequestAsync", kind: Kind::Function, read_only: false, default: "{}" },
     Stub { class: "OpenCloudService", member: "InvokeAsync", kind: Kind::Function, read_only: false, default: "{}" },
+    Stub { class: "PVInstance", member: "DrawInFront", kind: Kind::Property, read_only: false, default: "false" },
     Stub { class: "PVInstance", member: "GetPivot", kind: Kind::Function, read_only: false, default: "CFrame.new()" },
     Stub { class: "PVInstance", member: "PivotTo", kind: Kind::Function, read_only: false, default: "nil" },
     Stub { class: "BasePart", member: "Anchored", kind: Kind::Property, read_only: false, default: "false" },

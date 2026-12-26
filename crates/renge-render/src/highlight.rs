@@ -124,7 +124,10 @@ fn vs_mask(v: In) -> MaskOut {
     let l = v.pos * v.size.xyz;
     let origin = vec3<f32>(v.r0.w, v.r1.w, v.r2.w);
     let rel = (origin - p.cam_pos.xyz) + (v.r0.xyz * l.x + v.r1.xyz * l.y + v.r2.xyz * l.z);
-    return MaskOut(p.view_proj * vec4<f32>(rel, 1.0));
+    // (part_vertex.wgsl in_front)
+    var clip = p.view_proj * vec4<f32>(rel, 1.0);
+    clip.z = clip.w * v.size.w + clip.z * (1.0 - v.size.w);
+    return MaskOut(clip);
 }
 
 @fragment

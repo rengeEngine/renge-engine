@@ -3990,7 +3990,7 @@ impl Effects {
         out.light = [l.ambient, l.outdoor, l.sun, l.env].map(|v| [v.x, v.y, v.z, 0.0]);
         for dr in draws {
             out.sort_depth = dr.dist;
-            let p0 = out.particles.len();
+            let (p0, s0) = (out.particles.len(), out.strips.len());
             let i0 = out.indices.len() as u32;
             match dr.geom {
                 Geom::Strip(v, i) => out.push_strip(dr.texture, dr.wrap, &v, &i),
@@ -4009,6 +4009,11 @@ impl Effects {
                         out.push_strip(dr.texture, dr.wrap, &k.vertices, &k.indices);
                     }
                 }
+            }
+            // (what is in a model drawn in front is too: nothing dims it)
+            if dr.source.is_some() && renge_core::in_front::on_front_part(d, dr.source) {
+                out.particles[p0..].iter_mut().for_each(|p| (p.glass, p.soft) = (crate::world_gui::FX_IN_FRONT, 0.0));
+                out.strips[s0..].iter_mut().for_each(|v| v.glass = crate::world_gui::FX_IN_FRONT);
             }
             if out.particles.len() > p0 {
                 out.particle_sources.resize(out.particles.len(), dr.source);

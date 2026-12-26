@@ -41,6 +41,8 @@ fn left_out(class: &str, prop: &str) -> bool {
         // shown as composite rows instead
         || (matches!(prop, "CFrame" | "PivotOffset" | "Origin" | "Position" | "Orientation") && is("BasePart"))
         || (matches!(prop, "Origin" | "WorldPivot") && is("Model"))
+        // (the whole place in front of itself, or nothing to draw)
+        || (prop == "DrawInFront" && (is("WorldRoot") || is("Camera") || is("Terrain")))
 }
 
 /// One row of the panel.
@@ -256,7 +258,7 @@ mod tests {
             return; // (no Studio install to read ReflectionMetadata from)
         }
         assert_eq!(names("Part"), want(&[
-            ("Appearance", &["BrickColor", "CastShadow", "Color", "Material", "MaterialVariant", "Reflectance", "Transparency"]),
+            ("Appearance", &["BrickColor", "CastShadow", "Color", "DrawInFront", "Material", "MaterialVariant", "Reflectance", "Transparency"]),
             ("Data", &["Archivable", "ClassName", "Locked", "Name", "Parent", "ResizeableFaces", "ResizeIncrement", "UniqueId"]),
             ("Transform", &["Size", "CFrame", "Origin"]),
             ("Pivot", &["PivotOffset"]),
@@ -267,7 +269,7 @@ mod tests {
             ("Surface", &["BackSurface", "BottomSurface", "FrontSurface", "LeftSurface", "RightSurface", "TopSurface"]),
         ]));
         assert_eq!(names("Model"), want(&[
-            ("Appearance", &["ExplorerIconContent", "LevelOfDetail"]),
+            ("Appearance", &["DrawInFront", "ExplorerIconContent", "LevelOfDetail"]),
             ("Data", &["Archivable", "ClassName", "Name", "Parent", "UniqueId"]),
             ("Transform", &["Origin"]),
             ("Pivot", &["PrimaryPart", "Scale", "WorldPivot"]),

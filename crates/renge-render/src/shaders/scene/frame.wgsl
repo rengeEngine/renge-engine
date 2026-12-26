@@ -138,6 +138,9 @@ struct Light {
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+
+// This pixel is of a part drawn in front of everything (part_vertex.wgsl).
+var<private> part_in_front: bool = false;
 //#if STORAGE_LIGHTS
 @group(0) @binding(1) var<storage, read> lights: array<Light>;
 //#else

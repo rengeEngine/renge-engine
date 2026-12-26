@@ -7,7 +7,7 @@
 fn contact(world: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, far: f32) -> f32 {
 //#if FULL_BINDINGS
     let rise = dot(n, dir);
-    if (rise <= 0.0) { return 1.0; }
+    if (rise <= 0.0 || part_in_front) { return 1.0; }
     let rel = world - g.cam_pos.xyz;
     let start = g.mirror_vp * vec4<f32>(rel, 1.0);
     let reach = min(CONTACT_REACH, far * 0.8);
@@ -41,7 +41,9 @@ fn contact(world: vec3<f32>, n: vec3<f32>, dir: vec3<f32>, far: f32) -> f32 {
         let uv = p.xy / p.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
         if (any(uv < vec2<f32>(0.0)) || any(uv >= vec2<f32>(1.0))) { break; }
         // (the four pixels around: one alone gives the shadow jagged edges)
-        let behind = vec4<f32>(p.w) - textureGather(3, mirror_tex, sky_sampler, uv);
+        // (what is drawn in front, below 0, casts none: as good as far off)
+        let seen = textureGather(3, mirror_tex, sky_sampler, uv);
+        let behind = vec4<f32>(p.w) - select(seen, vec4<f32>(1e4), seen < vec4<f32>(0.0));
         let slack = max(off - s * reach * rise * slant, 0.0) + least;
         if (i == 0.0) {
             // (something else was here in the last frame)

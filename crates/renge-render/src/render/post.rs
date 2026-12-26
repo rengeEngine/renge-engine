@@ -342,7 +342,7 @@ impl Renderer {
                             r0: [rot.x_axis.x, rot.x_axis.y, rot.x_axis.z, pos.x],
                             r1: [rot.y_axis.x, rot.y_axis.y, rot.y_axis.z, pos.y],
                             r2: [rot.z_axis.x, rot.z_axis.y, rot.z_axis.z, pos.z],
-                            size: [d.size.x, d.size.y, d.size.z, 0.0],
+                            size: [d.size.x, d.size.y, d.size.z, super::draws::front_depth(d)],
                         },
                     ));
                 }
